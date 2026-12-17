@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
-  FaMusic,
   FaBars,
   FaTimes,
   FaSignOutAlt,
@@ -9,42 +8,207 @@ import {
   FaHeadphones,
   FaCog,
   FaSearch,
-  FaUserFriends
+  FaUserFriends,
+  FaHome,
+  FaBook,
+  FaKeyboard,
 } from "react-icons/fa";
-import YoutubeMusicSearch from "./YoutubeMusicSearch";
 import RoomSettings from "./RoomSettings";
 import RoomLobby from "./RoomLobby";
 import useRoom from "./Hook/UseRoom";
-import useServerWake from "./Hook/useServerWake";
-import ServerWake from "./ServerWake";
+import useServerWake, { ServerContext } from "./Hook/useServerWake";
+import SearchBox from "./SearchBox";
+import RoomPanel from "./room/RoomPanel";
+import QueueList from "./room/QueueList";
+import ReactionLayer from "./room/ReactionLayer";
+import ProfileMenu from "./ProfileMenu";
+import NowPlaying from "./player/NowPlaying";
+import { PlayerProvider, usePlayer } from "./player/PlayerContext";
+import { ShortcutsDialog, useKeyboardShortcuts } from "./KeyboardShortcuts";
 import { apiFetch } from "../api";
-import { LISTENING, ROOM_MODES, canControl as canControlRoom } from "../lib/roomModes";
+import { LISTENING, ROOM_MODES } from "../lib/roomModes";
+
+const NAV = [
+  { to: "", label: "Home", icon: FaHome, end: true },
+  { to: "/library", label: "Your library", icon: FaBook },
+];
+
+function MainNav({ base, collapsed, onNavigate }) {
+  return (
+    <nav aria-label="Main">
+      <ul className={`flex flex-col gap-1 ${collapsed ? "items-center" : ""}`}>
+        {NAV.map(({ to, label, icon: Icon, end }) => (
+          <li key={label}>
+            <NavLink
+              to={`${base}${to}` || "/"}
+              end={end}
+              onClick={onNavigate}
+              aria-label={collapsed ? label : undefined}
+              title={collapsed ? label : undefined}
+              className={({ isActive }) =>
+                `flex items-center gap-3.5 rounded-lg font-bold text-sm transition ${collapsed ? "p-2.5" : "px-3 py-2.5"} ${
+                  isActive ? "text-white bg-white/[0.06]" : "text-[#b3b3b3] hover:text-white"
+                }`
+              }
+            >
+              <Icon className="text-lg shrink-0" aria-hidden />
+              {!collapsed && label}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+function Credit() {
+  return (
+    <a
+      href="https://lowdevco.vercel.app/"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-auto pt-6 pb-1 px-1 self-center text-[11px] font-medium text-white/45 hover:text-white/80 transition-colors w-fit"
+    >
+      Developed by lowdevco<span className="sr-only"> (opens portfolio in a new tab)</span>
+    </a>
+  );
+}
+
+function SoloQueue() {
+  const player = usePlayer();
+  if (player.inRoom || player.queue.length === 0) return null;
+  return (
+    <section aria-labelledby="solo-queue-heading" className="bg-black/30 border border-white/[0.04] rounded-xl p-3">
+      <h2 id="solo-queue-heading" className="text-xs font-bold uppercase tracking-wider text-brand-text px-1.5 mb-2">
+        Up next
+      </h2>
+      <QueueList />
+    </section>
+  );
+}
 
 function AppLayout() {
   const { roomCode } = useParams();
   const navigate = useNavigate();
 
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [searchInput, setSearchInput] = useState("");
-  const [activeSearchQuery, setActiveSearchQuery] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-
-  const [isHost, setIsHost] = useState(!roomCode);
+  const [hostFromApi, setIsHost] = useState(!roomCode);
   const [fetchedMode, setFetchedMode] = useState(LISTENING);
-  const [copied, setCopied] = useState(false);
+  // Connect the socket only once get-room has confirmed the room and set up our session.
+  const [joinedCode, setJoinedCode] = useState(null);
 
-  const server = useServerWake();
-  const { userCount, sync, mode: liveMode, connected, roomClosed, sendMessage } = useRoom(roomCode);
+  const room = useRoom(joinedCode);
+  const { userCount, sync, mode: liveMode, connected, roomClosed, sendMessage } = room;
+  // Host can change live (hand-over, auto-promotion); the socket is the source of truth once it's talking.
+  const isHost = roomCode && room.you && room.hostId ? room.you === room.hostId : hostFromApi;
   const roomMode = liveMode ?? fetchedMode;
-  const canControl = canControlRoom({ inRoom: !!roomCode, isHost, mode: roomMode });
-  const modeLabel = ROOM_MODES.find((m) => m.value === roomMode)?.label;
 
   useEffect(() => {
     if (roomClosed) navigate("/");
   }, [roomClosed, navigate]);
 
+  useEffect(() => {
+    if (!roomCode) {
+      setJoinedCode(null);
+      setIsHost(true);
+      setShowSettings(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setJoinedCode(null);
+    apiFetch(`/api/get-room?code=${encodeURIComponent(roomCode)}`)
+      .then((response) => {
+        if (!response.ok) {
+          navigate("/");
+          return null;
+        }
+        return response.json();
+      })
+      .then((data) => {
+        if (!data || cancelled) return;
+        setFetchedMode(data.mode);
+        setIsHost(data.is_host);
+        setJoinedCode(data.code);
+      })
+      .catch((err) => console.error(err));
+    return () => {
+      cancelled = true;
+    };
+  }, [roomCode, navigate]);
+
+  return (
+    <PlayerProvider
+      room={{
+        inRoom: !!roomCode,
+        isHost,
+        mode: roomMode,
+        sync,
+        sendMessage,
+        queue: room.queue,
+        votes: room.votes,
+        memberCount: userCount,
+      }}
+    >
+      <LayoutBody
+        roomCode={roomCode}
+        room={room}
+        isHost={isHost}
+        roomMode={roomMode}
+        connected={connected}
+        liveMode={liveMode}
+        showSettings={showSettings}
+        setShowSettings={setShowSettings}
+        onModeSaved={setFetchedMode}
+      />
+    </PlayerProvider>
+  );
+}
+
+function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, showSettings, setShowSettings, onModeSaved }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const player = usePlayer();
+  const server = useServerWake();
+  const base = roomCode ? `/room/${roomCode}` : "";
+  const modeLabel = ROOM_MODES.find((m) => m.value === roomMode)?.label;
+  const userCount = room.userCount;
+
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const mainRef = useRef(null);
+
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  useKeyboardShortcuts(openShortcuts);
+
+  // On every page change: close overlays, scroll to top, move focus to the new page's heading.
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return undefined;
+    }
+    player.closeNowPlaying();
+    setMobileMenuOpen(false);
+    mainRef.current?.scrollTo?.({ top: 0 });
+    // Pages that load data render their heading later, so wait for it (up to ~4s).
+    mainRef.current?.focus({ preventScroll: true });
+    let tries = 0;
+    const timer = setInterval(() => {
+      const heading = document.getElementById("page-title");
+      const userMoved = ![document.body, mainRef.current].includes(document.activeElement);
+      if (heading || userMoved || ++tries > 40) {
+        clearInterval(timer);
+        if (heading && !userMoved) heading.focus({ preventScroll: true });
+        setAnnouncement(document.title.split(" · ")[0]);
+      }
+    }, 100);
+    return () => clearInterval(timer);
+  }, [location.pathname, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const wasConnected = useRef(false);
   useEffect(() => {
     if (!roomCode) return;
@@ -78,33 +242,6 @@ function AppLayout() {
     };
   }, [mobileMenuOpen, closeMobileMenu]);
 
-  useEffect(() => {
-    if (!roomCode) {
-      setIsHost(true);
-      setShowSettings(false);
-      return undefined;
-    }
-
-    let cancelled = false;
-    apiFetch(`/api/get-room?code=${roomCode}`)
-      .then((response) => {
-        if (!response.ok) {
-          navigate("/");
-          return null;
-        }
-        return response.json();
-      })
-      .then((data) => {
-        if (!data || cancelled) return;
-        setFetchedMode(data.mode);
-        setIsHost(data.is_host);
-      })
-      .catch((err) => console.error(err));
-    return () => {
-      cancelled = true;
-    };
-  }, [roomCode, navigate]);
-
   const leaveRoom = () => {
     if (!roomCode) return;
     apiFetch("/api/leave-room", { method: "POST" }).then(() => navigate("/"));
@@ -116,186 +253,136 @@ function AppLayout() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const [isSmallScreen, setIsSmallScreen] = useState(window.innerWidth < 555);
-
-  useEffect(() => {
-    const handleResize = () => setIsSmallScreen(window.innerWidth < 555);
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
-
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    setActiveSearchQuery(searchInput);
-  };
-
   const renderSidebarContent = (isExpanded = leftSidebarOpen) => {
     if (!isExpanded) {
       return (
-        <div className="flex flex-col gap-8 w-full items-center mt-6">
-          <Link to="/" className="p-2 rounded-lg text-[#b3b3b3] hover:text-white transition group" title="Home" aria-label="Home" onClick={() => { setSearchInput(""); setActiveSearchQuery(""); setShowSettings(false); }}>
-            <FaMusic className="text-xl group-hover:text-brand" />
-          </Link>
-          <button className="p-2 rounded-lg text-[#b3b3b3] hover:text-white transition" title="Search" aria-label="Search songs" onClick={() => document.getElementById("song-search")?.focus()}>
-            <FaSearch className="text-xl" aria-hidden />
+        <div className="flex flex-col gap-6 w-full items-center mt-2 h-full">
+          <MainNav base={base} collapsed />
+          <button className="p-2.5 rounded-lg text-[#b3b3b3] hover:text-white transition" title="Search" aria-label="Search songs" onClick={() => document.getElementById("song-search")?.focus()}>
+            <FaSearch className="text-lg" aria-hidden />
           </button>
-          
-          {roomCode && (
-            <div className="flex flex-col gap-8 items-center mt-2 pt-8 border-t border-white/[0.05] w-full">
-              <div className="flex flex-col items-center gap-1.5 text-[#b3b3b3] group" title="Active Listeners" role="img" aria-label={`${userCount} active listeners`}>
-                <div className="relative">
-                  <span className="absolute -top-1 -right-1 flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-brand"></span>
-                  </span>
-                  <FaUserFriends className="text-xl group-hover:text-white transition" />
-                </div>
-                <span className="text-[10px] font-bold mt-1">{userCount}</span>
-              </div>
-              
-              <div className="flex flex-col items-center gap-1.5 text-brand" title={isHost ? "Host" : "Listener"} role="img" aria-label={isHost ? "You are the host" : "You are a listener"}>
-                {isHost ? <FaCrown className="text-xl" /> : <FaHeadphones className="text-xl" />}
-              </div>
 
+          {roomCode && (
+            <div className="flex flex-col gap-6 items-center pt-6 border-t border-white/[0.05] w-full">
+              <div className="flex flex-col items-center gap-1.5 text-[#b3b3b3]" title="Active listeners" role="img" aria-label={`${userCount} active listeners`}>
+                <FaUserFriends className="text-xl" aria-hidden />
+                <span className="text-[10px] font-bold" aria-hidden>{userCount}</span>
+              </div>
+              <div className="text-brand" title={isHost ? "Host" : "Listener"} role="img" aria-label={isHost ? "You are the host" : "You are a listener"}>
+                {isHost ? <FaCrown className="text-xl" aria-hidden /> : <FaHeadphones className="text-xl" aria-hidden />}
+              </div>
               {isHost && (
-                <button className="p-2 rounded-lg text-[#b3b3b3] hover:text-white transition mt-2" title="Room Settings" aria-label="Room settings" onClick={() => { setLeftSidebarOpen(true); setShowSettings(true); }}>
+                <button className="p-2 rounded-lg text-[#b3b3b3] hover:text-white transition" title="Room settings" aria-label="Room settings" onClick={() => { setLeftSidebarOpen(true); setShowSettings(true); }}>
                   <FaCog className="text-xl" aria-hidden />
                 </button>
               )}
-            </div>
-          )}
-          
-          {roomCode && (
-             <button
-                onClick={leaveRoom}
-                className="mt-auto p-2 rounded-lg text-[#e91429]/70 hover:text-[#e91429] transition" title="Leave Room" aria-label="Leave room"
-             >
+              <button onClick={leaveRoom} className="p-2 rounded-lg text-[#e91429]/80 hover:text-[#e91429] transition" title="Leave room" aria-label="Leave room">
                 <FaSignOutAlt className="text-xl" aria-hidden />
-             </button>
+              </button>
+            </div>
           )}
         </div>
       );
     }
+
+    const nav = <MainNav base={base} onNavigate={closeMobileMenu} />;
 
     if (!roomCode) {
       return (
-        <div className="flex flex-col gap-6 w-full mt-4">
-          <RoomLobby />
+        <div className="flex flex-col gap-6 w-full">
+          {nav}
+          <div className="border-t border-white/[0.05] pt-6">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#b3b3b3] mb-3 px-1">Listen together</h2>
+            <RoomLobby />
+          </div>
+          <SoloQueue />
         </div>
       );
     }
 
-    if (showSettings && isHost && leftSidebarOpen) {
+    if (showSettings && isHost) {
       return (
-        <div className="flex flex-col gap-6 w-full animate-fade-in mt-4">
+        <div className="flex flex-col gap-6 w-full animate-fade-in">
+          {nav}
           <div className="flex items-center justify-between border-b border-white/[0.05] pb-3">
-             <h3 className="font-bold text-xs uppercase tracking-wider text-brand-text">Room Settings</h3>
-             <button onClick={() => setShowSettings(false)} className="p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white transition" aria-label="Close room settings">
-                <FaTimes aria-hidden />
-             </button>
+            <h2 className="font-bold text-xs uppercase tracking-wider text-brand-text">Room settings</h2>
+            <button onClick={() => setShowSettings(false)} className="p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white transition" aria-label="Close room settings">
+              <FaTimes aria-hidden />
+            </button>
           </div>
           <RoomSettings
-             roomCode={roomCode}
-             mode={roomMode}
-             onSaved={(mode) => {
-                setFetchedMode(mode);
-                setShowSettings(false);
-             }}
+            roomCode={roomCode}
+            mode={roomMode}
+            onSaved={(mode) => {
+              onModeSaved(mode);
+              setShowSettings(false);
+            }}
           />
         </div>
       );
     }
 
     return (
-      <div className="flex flex-col gap-6 w-full">
-        {leftSidebarOpen && (
-          <>
-            <button
-              type="button"
-              onClick={copyRoomCode}
-              aria-label={`Room code ${roomCode.split("").join(" ")}. Copy to clipboard`}
-              className="w-full bg-black/30 hover:bg-black/50 border border-white/[0.04] hover:border-brand/30 rounded-xl p-5 cursor-pointer transition duration-200 relative group select-none flex flex-col items-center gap-1 mt-4"
-              title="Click to copy room code"
-            >
-              <span className="text-[10px] uppercase tracking-wider text-[#b3b3b3] font-bold" aria-hidden>
-                Room Code
-              </span>
-              <span className="text-3xl font-mono font-bold text-brand mt-1 tracking-widest group-hover:scale-105 transition-transform duration-200" aria-hidden>
-                {roomCode}
-              </span>
-              <span className="text-[11px] text-[#a7a7a7] mt-1 transition-colors group-hover:text-white" aria-live="polite">
-                {copied ? "Copied to clipboard" : "Click to copy code"}
-              </span>
-            </button>
+      <div className="flex flex-col gap-5 w-full">
+        {nav}
+        <button
+          type="button"
+          onClick={copyRoomCode}
+          aria-label={`Room code ${roomCode.split("").join(" ")}. Copy to clipboard`}
+          className="w-full bg-black/30 hover:bg-black/50 border border-white/[0.04] hover:border-brand/30 rounded-xl p-4 cursor-pointer transition duration-200 group select-none flex flex-col items-center gap-1"
+          title="Click to copy room code"
+        >
+          <span className="text-[10px] uppercase tracking-wider text-[#b3b3b3] font-bold" aria-hidden>Room code</span>
+          <span className="text-3xl font-mono font-bold text-brand-text tracking-widest group-hover:scale-105 transition-transform duration-200" aria-hidden>
+            {roomCode}
+          </span>
+          <span className="text-[11px] text-[#a7a7a7] transition-colors group-hover:text-white" aria-live="polite">
+            {copied ? "Copied to clipboard" : "Click to copy code"}
+          </span>
+        </button>
 
-            <div className="bg-black/30 border border-white/[0.04] rounded-xl p-5 flex flex-col items-center gap-1 select-none text-center">
-              <span className="text-[10px] uppercase tracking-wider text-[#b3b3b3] font-bold">
-                Active Listeners
-              </span>
-              <div className="flex items-center justify-center gap-3 mt-1">
-                <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-brand"></span>
-                </span>
-                <p className="text-3xl font-bold text-white leading-none">
-                  {userCount}
-                </p>
-              </div>
-              {!connected && (
-                <p className="text-[11px] text-amber-400 font-medium mt-2">Reconnecting…</p>
-              )}
-            </div>
-
-            <div className="bg-black/30 border border-white/[0.04] rounded-xl p-5 flex flex-col gap-4">
-              <div className="flex justify-between items-center border-b border-[#282828] pb-3">
-                <h3 className="font-bold text-xs uppercase tracking-wider text-brand-text">
-                  Session Rules
-                </h3>
-                {isHost && (
-                  <button
-                    onClick={() => setShowSettings(true)}
-                    className="p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white transition"
-                    aria-label="Change room settings"
-                  >
-                    <FaCog aria-hidden />
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-col gap-4">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-[#b3b3b3] font-bold">Room Mode</p>
-                  <p className="text-sm font-bold text-white mt-0.5">{modeLabel}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-[#b3b3b3] font-bold">Your Role</p>
-                  <p className="text-sm font-bold text-brand-text mt-0.5 flex items-center gap-1.5">
-                    {isHost ? <><FaCrown aria-hidden /> Host</> : <><FaHeadphones aria-hidden /> Listener</>}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Render Leave Room button natively at the bottom of the scrollable content */}
-            <button
-              onClick={leaveRoom}
-              className="mt-4 w-full bg-transparent hover:bg-[#e91429]/10 border border-[#e91429] text-[#e91429] hover:text-white font-bold transition-all duration-150 py-2.5 rounded-full text-sm flex items-center justify-center gap-2"
-            >
-              <FaSignOutAlt aria-hidden /> Leave Room
-            </button>
-          </>
+        {!connected && (
+          <p role="status" className="text-[11px] text-amber-400 font-medium text-center -mt-3">Reconnecting…</p>
         )}
+
+        <RoomPanel room={room} isHost={isHost} />
+
+        <div className="bg-black/30 border border-white/[0.04] rounded-xl p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-white truncate">{modeLabel}</p>
+            <p className="text-xs font-bold text-brand-text flex items-center gap-1.5 mt-0.5">
+              {isHost ? <><FaCrown aria-hidden /> {"You're the host"}</> : <><FaHeadphones aria-hidden /> {"You're listening"}</>}
+            </p>
+          </div>
+          {isHost && (
+            <button onClick={() => setShowSettings(true)} className="p-2 rounded-lg text-[#b3b3b3] hover:text-white hover:bg-white/5 transition" aria-label="Change room settings">
+              <FaCog aria-hidden />
+            </button>
+          )}
+        </div>
+
+        <button
+          onClick={leaveRoom}
+          className="w-full bg-transparent hover:bg-[#e91429]/10 border border-[#e91429] text-[#ff4d5e] hover:text-white font-bold transition-all duration-150 py-2.5 rounded-full text-sm flex items-center justify-center gap-2"
+        >
+          <FaSignOutAlt aria-hidden /> Leave room
+        </button>
       </div>
     );
   };
 
+  const showNowPlaying = player.nowPlayingOpen && player.currentTrack;
+
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-[#050505] font-sans selection:bg-brand/30 selection:text-white">
-      <a href="#music" className="skip-link">Skip to music</a>
+    <ServerContext.Provider value={server}>
+    <div className="flex flex-col h-[100dvh] overflow-hidden bg-[#050505] font-sans selection:bg-brand/30 selection:text-white">
+      <a href="#music" className="skip-link">Skip to content</a>
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
 
-      {/* Top Navbar */}
-      <header className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 bg-[#0a0a0a] border-b border-white/[0.05] z-40 shrink-0 gap-2 sm:gap-4">
-        <div className="flex items-center gap-4 w-auto sm:w-1/4 shrink-0">
+      {roomCode && <ReactionLayer reactions={room.reactions} />}
+
+      <header className="flex items-center justify-between px-3 sm:px-6 py-3 sm:py-4 bg-[#0a0a0a] border-b border-white/[0.05] z-40 shrink-0 gap-2 sm:gap-4">
+        <div className="flex items-center gap-3 sm:gap-4 w-auto lg:w-1/4 shrink-0">
           <button
             onClick={() => setLeftSidebarOpen(!leftSidebarOpen)}
             className="hidden lg:block p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white transition duration-200"
@@ -309,54 +396,38 @@ function AppLayout() {
             ref={menuButtonRef}
             onClick={() => setMobileMenuOpen(true)}
             className="lg:hidden p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white transition duration-200"
-            aria-label={roomCode ? "Open room menu" : "Create or join a room"}
+            aria-label="Open menu"
             aria-expanded={mobileMenuOpen}
             aria-controls="room-drawer"
           >
             <FaBars className="text-xl" aria-hidden />
           </button>
-          <Link to="/" className="flex items-center gap-2.5 group cursor-pointer" onClick={() => { setSearchInput(""); setActiveSearchQuery(""); setShowSettings(false); }}>
-            <div className="bg-white rounded-full p-1 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center shadow-lg shadow-white/10 group-hover:scale-105 transition-transform overflow-hidden shrink-0">
-              <img src="/logo.png" alt="" className="w-full h-full object-contain rounded-full" />
-            </div>
-            <h1 className="hidden sm:block text-lg sm:text-xl font-bold tracking-tight text-white group-hover:text-brand transition-colors">
+          <Link to={base || "/"} className="flex items-center gap-2.5 group" aria-label="Resoniq home">
+            <span className="bg-white rounded-full p-1 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center shadow-lg shadow-white/10 group-hover:scale-105 transition-transform overflow-hidden shrink-0">
+              <img src="/logo.png" alt="" width="36" height="36" className="w-full h-full object-contain rounded-full" />
+            </span>
+            <span className="hidden sm:block text-lg sm:text-xl font-bold tracking-tight text-white group-hover:text-brand-text transition-colors" aria-hidden>
               Resoniq
-            </h1>
-            <span className="sr-only sm:hidden">Resoniq home</span>
+            </span>
           </Link>
         </div>
 
-        {/* Central Search Bar */}
-        <div className="flex-1 max-w-lg mx-2 sm:mx-4 relative w-full flex justify-center">
-          {!canControl ? (
-            <div className="bg-brand/10 border border-brand/30 text-brand-text text-xs sm:text-sm px-4 py-2 rounded-full font-bold tracking-wide flex items-center gap-2 animate-fade-in shadow-[0_0_15px_rgba(29,185,84,0.15)]">
-              <FaHeadphones aria-hidden /> Listening Party Mode
-            </div>
-          ) : (
-            <form role="search" onSubmit={handleSearchSubmit} className="relative group w-full">
-              <label htmlFor="song-search" className="sr-only">Search songs</label>
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-[#b3b3b3] group-focus-within:text-brand transition-colors">
-                <FaSearch aria-hidden />
-              </div>
-              <input
-                id="song-search"
-                type="search"
-                autoComplete="off"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={isSmallScreen ? "Search" : "What do you want to play?"}
-                className="w-full bg-[#1a1a1a] hover:bg-[#222222] focus:bg-[#222222] border border-white/[0.05] focus:border-brand/50 rounded-full py-2.5 sm:py-3 pl-11 pr-4 text-sm text-white placeholder-[#b3b3b3] transition-all duration-200 shadow-inner"
-              />
-            </form>
-          )}
-        </div>
+        <SearchBox base={base} enabled={server.status === "ready"} />
 
-        <div className="w-auto sm:w-1/4 flex justify-end shrink-0">
-          {/* Future premium/profile buttons */}
+        <div className="w-auto lg:w-1/4 flex justify-end items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openShortcuts}
+            className="hidden md:flex p-2.5 rounded-full text-[#b3b3b3] hover:text-white hover:bg-white/5 transition"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <FaKeyboard className="text-lg" aria-hidden />
+          </button>
+          <ProfileMenu name={room.name} onRename={room.setName} />
         </div>
       </header>
 
-      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={closeMobileMenu} aria-hidden />
@@ -364,53 +435,51 @@ function AppLayout() {
             id="room-drawer"
             role="dialog"
             aria-modal="true"
-            aria-label={roomCode ? "Room" : "Create or join a room"}
-            className="relative w-72 bg-[#0a0a0a] h-full flex flex-col shadow-2xl overflow-y-auto animate-slide-in p-6"
+            aria-label="Menu"
+            className="relative w-[min(20rem,88vw)] bg-[#0a0a0a] h-full flex flex-col shadow-2xl overflow-y-auto animate-slide-in p-5 pb-[100px] sm:pb-[110px]"
           >
             <div className="flex items-center justify-end pb-2">
               <button ref={drawerCloseRef} onClick={closeMobileMenu} className="p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white" aria-label="Close menu">
                 <FaTimes className="text-lg" aria-hidden />
               </button>
             </div>
-            <div className="flex-1 mt-2">
-              {renderSidebarContent(true)}
-            </div>
+            <div className="flex-1">{renderSidebarContent(true)}</div>
+            <Credit />
           </div>
         </div>
       )}
 
-      {/* Main Container */}
       <div inert={mobileMenuOpen || undefined} className="flex-1 w-full flex gap-2 p-2 pb-[88px] sm:pb-[104px] overflow-hidden min-h-0">
-        {/* Left Sidebar */}
         <aside
           id="room-sidebar"
-          aria-label="Room"
-          className={`hidden lg:flex flex-col justify-between shrink-0 transition-all duration-300 bg-[#0a0a0a] rounded-xl overflow-y-auto overflow-x-hidden ${
+          aria-label={roomCode ? "Navigation and room" : "Navigation"}
+          className={`hidden lg:flex flex-col shrink-0 transition-all duration-300 bg-[#0a0a0a] rounded-xl overflow-y-auto overflow-x-hidden ${
             leftSidebarOpen ? "w-72 p-4" : "w-16 py-4 px-2 items-center"
           }`}
         >
           {renderSidebarContent()}
+          {leftSidebarOpen && <Credit />}
         </aside>
 
-        {/* Main Content Area */}
-        <main id="music" tabIndex={-1} className="flex-1 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-900/15 via-[#0a0a0a] to-[#0a0a0a] rounded-xl overflow-y-auto min-h-0 relative">
-          <div className="max-w-[1400px] mx-auto flex flex-col gap-6 p-6">
-            {server.status === "ready" ? (
-              <YoutubeMusicSearch
-                sendMessage={sendMessage}
-                sync={sync}
-                isHost={isHost}
-                mode={roomMode}
-                inRoom={!!roomCode}
-                activeSearchQuery={activeSearchQuery}
-              />
-            ) : (
-              <ServerWake status={server.status} elapsed={server.elapsed} onRetry={server.retry} />
-            )}
-          </div>
+        <main
+          id="music"
+          ref={mainRef}
+          tabIndex={-1}
+          className="flex-1 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-900/15 via-[#0a0a0a] to-[#0a0a0a] rounded-xl overflow-y-auto min-h-0 relative outline-none"
+        >
+          {showNowPlaying ? (
+            <NowPlaying />
+          ) : (
+            <div className="max-w-[1400px] mx-auto p-4 sm:p-6 pb-10">
+              <Outlet />
+            </div>
+          )}
         </main>
       </div>
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
+    </ServerContext.Provider>
   );
 }
 

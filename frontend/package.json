@@ -11,6 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@blobbies/react": "0.7.0",
+    "boring-avatars": "2.0.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-icons": "^5.6.0",

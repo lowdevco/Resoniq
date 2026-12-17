@@ -53,3 +53,24 @@ class HealthTests(TestCase):
         response = self.client.get('/api/health')
         self.assertEqual(response.json(), {'status': 'ok'})
         self.assertNotIn('sessionid', response.cookies)
+
+
+class HeaderSessionTests(TestCase):
+    """Safari drops the cross-site cookie; the session must survive via header."""
+
+    def test_host_is_recognised_by_header_without_cookie(self):
+        response = self.client.post('/api/create-room', {'mode': 'listening'},
+                                    content_type='application/json')
+        key = response['X-Session-Key']
+        code = response.json()['code']
+
+        cookieless = self.client_class()
+        data = cookieless.get('/api/get-room', {'code': code},
+                              headers={'X-Session-Key': key}).json()
+        self.assertTrue(data['is_host'])
+        self.assertFalse(self.client_class().get('/api/get-room', {'code': code}).json()['is_host'])
+
+    def test_link_visitor_gets_a_session(self):
+        code = self.client.post('/api/create-room', content_type='application/json').json()['code']
+        response = self.client_class().get('/api/get-room', {'code': code})
+        self.assertTrue(response['X-Session-Key'])

@@ -16,17 +16,19 @@ function RoomLobby() {
 
   const handleJoin = (e) => {
     e.preventDefault();
-    if (!joinCode) return;
+    const code = joinCode.trim();
+    if (!code) return;
     setJoinLoading(true);
 
     apiFetch("/api/join-room", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: joinCode }),
+      body: JSON.stringify({ code }),
     })
-      .then((response) => {
+      .then(async (response) => {
         if (response.ok) {
-          navigate(`/room/${joinCode}`);
+          const data = await response.json();
+          navigate(`/room/${data.code}`);
         } else {
           setJoinError("No room with that code. Check the code and try again.");
         }
@@ -123,7 +125,7 @@ function RoomLobby() {
                 setJoinCode(e.target.value.toUpperCase());
                 setJoinError("");
               }}
-              placeholder="e.g. AB12CD"
+              placeholder="e.g. ABCDEF"
               maxLength={10}
               className={`w-full text-center bg-[#2a2a2a] border ${
                 joinError

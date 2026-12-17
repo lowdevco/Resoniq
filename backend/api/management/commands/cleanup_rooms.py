@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
@@ -27,3 +28,6 @@ class Command(BaseCommand):
         stale = Room.objects.filter(last_active_at__lt=cutoff, connections__isnull=True)
         deleted, _ = stale.delete()
         self.stdout.write(f"Deleted {deleted} idle room record(s).")
+
+        call_command('clearsessions')
+        self.stdout.write("Cleared expired sessions.")

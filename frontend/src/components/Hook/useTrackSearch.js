@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../../api";
+import { dayNumber } from "../../lib/recommend";
 
 const DEFAULT_QUERIES = [
   "Top Global Hits",
@@ -12,14 +13,16 @@ const DEFAULT_QUERIES = [
   "Best RnB Hits",
 ];
 
-function useTrackSearch(query) {
+function useTrackSearch(query, enabled = true) {
   const [tracks, setTracks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (!enabled) return undefined;
     const trimmed = query?.trim();
-    const q = trimmed || DEFAULT_QUERIES[Math.floor(Math.random() * DEFAULT_QUERIES.length)];
+    // Trending changes once a day, not on every reload.
+    const q = trimmed || DEFAULT_QUERIES[dayNumber() % DEFAULT_QUERIES.length];
     let cancelled = false;
 
     setLoading(true);
@@ -48,7 +51,7 @@ function useTrackSearch(query) {
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [query, enabled]);
 
   return { tracks, loading, error };
 }

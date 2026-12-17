@@ -28,6 +28,10 @@ class Room(models.Model):
     state_updated_at = models.DateTimeField(default=timezone.now)
     last_active_at = models.DateTimeField(default=timezone.now)
 
+    queue = models.JSONField(default=list, blank=True)
+    skip_votes = models.JSONField(default=list, blank=True)
+    chat = models.JSONField(default=list, blank=True)
+
     def can_control(self, session_key):
         if not session_key:
             return False
@@ -38,4 +42,5 @@ class RoomConnection(models.Model):
     room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='connections')
     channel_name = models.CharField(max_length=255, unique=True)
     session_key = models.CharField(max_length=50, blank=True)
+    display_name = models.CharField(max_length=32, blank=True)
     connected_at = models.DateTimeField(auto_now_add=True)

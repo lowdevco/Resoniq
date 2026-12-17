@@ -64,6 +64,8 @@ class CreateRoomView(APIView):
 
 class GetRoomView(APIView):
     def get(self, request, format=None):
+        # Guests arriving by link land here first; they need a session to control Open parties.
+        ensure_session(request)
         code = normalize_code(request.GET.get('code'))
         if not code:
             return error('Code not provided', status.HTTP_400_BAD_REQUEST)
@@ -103,9 +105,14 @@ class LeaveRoom(APIView):
         session_key = request.session.session_key
         room = Room.objects.filter(host=session_key).first() if session_key else None
         if room is not None:
-            code = room.code
-            room.delete()
-            notify_room(code, {'type': 'room_closed'})
+            # Hand the room to someone still listening; close it only if nobody is.
+            from room.services import members_event, promote_next_host
+            if promote_next_host(room):
+                notify_room(room.code, {'type': 'relay', 'payload': members_event(room)})
+            else:
+                code = room.code
+                room.delete()
+                notify_room(code, {'type': 'room_closed'})
         return Response({'message': 'Success'}, status=status.HTTP_200_OK)
 
 

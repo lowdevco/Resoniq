@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from pathlib import Path
 
 import dj_database_url
+from corsheaders.defaults import default_headers
 from decouple import Csv, config
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -51,6 +52,8 @@ CORS_ALLOWED_ORIGINS = config(
 
 CORS_ALLOW_CREDENTIALS = config(
     'CORS_ALLOW_CREDENTIALS', cast=bool, default=True)
+CORS_ALLOW_HEADERS = (*default_headers, 'x-session-key')
+CORS_EXPOSE_HEADERS = ['X-Session-Key']
 
 if not DEBUG:
     SESSION_COOKIE_SAMESITE = 'None'
@@ -81,6 +84,7 @@ MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
+    'resoniq.middleware.HeaderSessionMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -146,7 +150,12 @@ else:
 REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'search': config('SEARCH_RATE_LIMIT', default='30/min'),
+        'browse': config('BROWSE_RATE_LIMIT', default='60/min'),
+        'suggest': config('SUGGEST_RATE_LIMIT', default='120/min'),
     },
+    # Trust only the X-Forwarded-For entry added by our own proxy (Render),
+    # otherwise clients can spoof it to dodge the rate limit.
+    'NUM_PROXIES': config('NUM_PROXIES', cast=int, default=1),
 }
 
 

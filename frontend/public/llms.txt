@@ -1,0 +1,25 @@
+# Resoniq
+
+> Resoniq is a free web app for streaming music and listening together in real time. Anyone can search songs, browse artists and albums, read lyrics, and start a "listening party" room where friends hear the same song at the same moment, with a shared queue, chat and reactions. No account is needed.
+
+## What you can do on Resoniq
+
+- Search for songs and artists, with suggestions as you type.
+- Open artist pages (popular songs, albums, singles, biography) at https://resoniq-music.vercel.app/artist/{id}
+- Open album pages (full track list, year, artist) at https://resoniq-music.vercel.app/album/{id}
+- Read lyrics for the song that's playing.
+- Like songs, see recently played songs, build playlists and get "Made for you" picks; these are saved in the visitor's own browser.
+- Create or join a room with a 6-letter code. In a Listening Party only the host controls the music; in an Open Party everyone can. Rooms have a shared "Up next" queue, vote-to-skip, chat and emoji reactions.
+
+## Key pages
+
+- [Home](https://resoniq-music.vercel.app/): trending songs, search, personal picks.
+
+## Creator
+
+- Built by lowdevco. Portfolio: https://lowdevco.vercel.app/ · GitHub: https://github.com/lowdevco
+
+## Notes
+
+- Music playback uses YouTube's embedded player; song, artist and album information comes from YouTube Music.
+- Room, library and playlist pages are personal and not meant for indexing.

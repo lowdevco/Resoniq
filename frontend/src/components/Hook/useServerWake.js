@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiFetch } from "../../api";
 
 export const WAKING_AFTER_MS = 1500;
@@ -7,6 +7,10 @@ const REQUEST_TIMEOUT_MS = 15000;
 const RETRY_DELAY_MS = 2000;
 
 let serverKnownAwake = false;
+
+// Shared so pages and the search box can adapt while the free server is starting.
+export const ServerContext = createContext({ status: "ready", elapsed: 0, retry: () => {} });
+export const useServer = () => useContext(ServerContext);
 
 function useServerWake() {
   const [status, setStatus] = useState(serverKnownAwake ? "ready" : "checking");

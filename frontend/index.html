@@ -4,37 +4,85 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Resoniq — Listen Together. Feel Everything.</title>
-    <meta name="description" content="Discover music and listen together with Resoniq." />
+    <meta name="description" content="Stream music free and listen together in real time. Search songs, explore artists and albums, read lyrics, and start a listening party with friends on Resoniq." />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://resoniq-music.vercel.app/" />
+    <meta name="theme-color" content="#050505" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="application-name" content="Resoniq" />
+    <meta name="apple-mobile-web-app-title" content="Resoniq" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="author" content="Muhammad Irfan" />
-    <link rel="author" href="https://github.com/lowdevco" />
+    <link rel="author" href="https://lowdevco.vercel.app/" />
 
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="shortcut icon" type="image/png" href="/favicon.png" />
-    <link rel="apple-touch-icon" href="/logo.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Resoniq" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:url" content="https://resoniq-music.vercel.app/" />
     <meta property="og:title" content="Resoniq — Listen Together. Feel Everything." />
-    <meta property="og:description" content="Discover music and listen together with Resoniq." />
+    <meta property="og:description" content="Stream music free and listen together in real time. Search songs, explore artists and albums, read lyrics, and start a listening party with friends on Resoniq." />
     <meta property="og:image" content="https://resoniq-music.vercel.app/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Resoniq — Listen Together. Feel Everything." />
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://resoniq-music.vercel.app/" />
     <meta name="twitter:title" content="Resoniq — Listen Together. Feel Everything." />
-    <meta name="twitter:description" content="Discover music and listen together with Resoniq." />
+    <meta name="twitter:description" content="Stream music free and listen together in real time. Search songs, explore artists and albums, read lyrics, and start a listening party with friends on Resoniq." />
     <meta name="twitter:image" content="https://resoniq-music.vercel.app/og-image.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <meta name="google-site-verification" content="2aIFiONLroO8xNQZys__ZGPXd40M45NNV9rkxdX4ebg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "Resoniq",
+            "url": "https://resoniq-music.vercel.app/",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://resoniq-music.vercel.app/?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "Resoniq",
+            "url": "https://resoniq-music.vercel.app/",
+            "applicationCategory": "MultimediaApplication",
+            "operatingSystem": "Any",
+            "description": "Stream music free and listen together with friends in real time: shared queues, chat, reactions, lyrics and listening parties.",
+            "creator": {
+              "@type": "Person",
+              "name": "lowdevco",
+              "url": "https://lowdevco.vercel.app/",
+              "sameAs": ["https://github.com/lowdevco"]
+            },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-gray-950 text-slate-100 min-h-screen overflow-x-hidden">
     <div id="main" class="min-h-screen flex flex-col">
       <div id="app"></div>
+      <noscript>
+        <h1>Resoniq — Listen Together. Feel Everything.</h1>
+        <p>Resoniq is a free music streaming app for listening together in real time. Search songs, explore artists and albums, read lyrics, and start a listening party with friends. Please enable JavaScript to use it.</p>
+      </noscript>
     </div>
     <script type="module" src="/src/index.jsx"></script>
   </body>

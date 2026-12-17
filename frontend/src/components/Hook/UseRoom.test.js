@@ -56,7 +56,11 @@ describe("useRoom", () => {
     act(() => {
       socket.open();
       socket.message({ type: "room_updated", mode: "open" });
-      socket.message({ type: "update_user_count", count: 3 });
+      socket.message({
+        type: "members",
+        hostId: "h",
+        members: [{ id: "h", name: "Host" }, { id: "a", name: "A" }, { id: "b", name: "B" }],
+      });
       socket.message({ type: "sync_song", track: { videoId: "v" }, currentTime: 5, isPlaying: true });
     });
 
@@ -93,6 +97,50 @@ describe("useRoom", () => {
     act(() => socket.open());
     act(() => vi.advanceTimersByTime(25000));
     expect(socket.sent).toContainEqual({ type: "ping" });
+  });
+
+  it("introduces itself with its saved name", () => {
+    localStorage.setItem("resoniq-name", "Sam");
+    renderHook(() => useRoom("ABCDEF"));
+    const socket = FakeSocket.instances[0];
+    act(() => socket.open());
+    expect(socket.sent[0]).toMatchObject({ type: "hello", name: "Sam" });
+  });
+
+  it("tracks members, queue, chat and reactions", () => {
+    const { result } = renderHook(() => useRoom("ABCDEF"));
+    const socket = FakeSocket.instances[0];
+    const item = { id: "1", track: { videoId: "v" } };
+    const message = { id: "m1", from: { id: "a", name: "A" }, text: "hi", ts: 1 };
+    act(() => {
+      socket.open();
+      socket.message({ type: "welcome", you: "a" });
+      socket.message({ type: "members", hostId: "h", members: [{ id: "h" }, { id: "a" }] });
+      socket.message({ type: "queue_state", queue: [item], votes: 1 });
+      socket.message({ type: "chat_history", messages: [] });
+      socket.message({ type: "chat", message });
+      socket.message({ type: "reaction", emoji: "🔥", from: { id: "a" } });
+    });
+    expect(result.current.you).toBe("a");
+    expect(result.current.hostId).toBe("h");
+    expect(result.current.userCount).toBe(2);
+    expect(result.current.queue).toEqual([item]);
+    expect(result.current.votes).toBe(1);
+    expect(result.current.messages).toEqual([message]);
+    expect(result.current.reactions).toHaveLength(1);
+
+    act(() => vi.advanceTimersByTime(3000));
+    expect(result.current.reactions).toHaveLength(0);
+  });
+
+  it("renames: saves locally and tells the room", () => {
+    const { result } = renderHook(() => useRoom("ABCDEF"));
+    const socket = FakeSocket.instances[0];
+    act(() => socket.open());
+    act(() => result.current.setName("  New   Name "));
+    expect(result.current.name).toBe("New Name");
+    expect(localStorage.getItem("resoniq-name")).toBe("New Name");
+    expect(socket.sent).toContainEqual({ type: "set_name", name: "New Name" });
   });
 
   it("does nothing outside a room", () => {

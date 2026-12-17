@@ -1,0 +1,10 @@
+# Search engines and AI crawlers (GPTBot, ClaudeBot, PerplexityBot, Google-Extended, …)
+# are all welcome on public pages. Personal pages are kept out.
+User-agent: *
+Allow: /
+Disallow: /room/
+Disallow: /library
+Disallow: /playlist/
+Disallow: /api/
+
+Sitemap: https://resoniq-music.vercel.app/sitemap.xml

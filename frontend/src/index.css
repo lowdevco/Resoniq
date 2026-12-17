@@ -162,3 +162,36 @@ input[type="range"]:hover::-webkit-slider-thumb {
     scroll-behavior: auto !important;
   }
 }
+
+@keyframes float-up {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  15% { transform: translateY(-20px) scale(1.1); opacity: 1; }
+  100% { transform: translateY(-300px) scale(1); opacity: 0; }
+}
+
+.animate-float-up {
+  animation: float-up 3s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-up {
+    animation: none;
+    opacity: 0.9;
+  }
+}
+
+@keyframes equalizer {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+.equalizer-bar {
+  transform-origin: bottom;
+  animation: equalizer 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .equalizer-bar {
+    animation: none;
+  }
+}

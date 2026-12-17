@@ -13,7 +13,9 @@ import {
   FaSync,
 } from "react-icons/fa";
 import TrackImage from "./TrackImage";
+import LikeButton from "./LikeButton";
 import { formatTime } from "../../lib/sync";
+import { usePlayer, usePlayerTime } from "./PlayerContext";
 
 function VolumeIcon({ muted, volume }) {
   if (muted || volume === 0) return <FaVolumeMute aria-hidden />;
@@ -47,31 +49,51 @@ function Seeker({ currentTime, duration, onSeek, disabled, className }) {
   );
 }
 
-function PlayerBar({
-  track,
-  isPlaying,
-  currentTime,
-  duration,
-  volume,
-  isMuted,
-  isShuffle,
-  isRepeat,
-  expanded,
-  canControl,
-  onExpand,
-  onTogglePlay,
-  onSeek,
-  onNext,
-  onPrev,
-  onToggleShuffle,
-  onToggleRepeat,
-  onVolumeChange,
-  onToggleMute,
-}) {
+function PlayerBar() {
+  const player = usePlayer();
+  const { currentTime, duration } = usePlayerTime();
+  const {
+    currentTrack: track,
+    isPlaying,
+    volume,
+    isMuted,
+    isShuffle,
+    isRepeat,
+    nowPlayingOpen: expanded,
+    canControl,
+    inRoom,
+    queue,
+  } = player;
+  const onExpand = player.openNowPlaying;
+  const onTogglePlay = player.toggle;
+  const onSeek = player.seek;
+  const onNext = () => player.next(track?.videoId);
+  const onPrev = player.prev;
+  const onToggleShuffle = player.toggleShuffle;
+  const onToggleRepeat = player.toggleRepeat;
+  const onVolumeChange = player.setVolume;
+  const onToggleMute = player.toggleMute;
+  const voteSkip =
+    inRoom && !canControl
+      ? {
+          votes: player.votes,
+          needed: Math.floor(player.memberCount / 2) + 1,
+          available: queue.length > 0,
+          onVote: player.voteSkip,
+        }
+      : null;
+
   const progress = `${(currentTime / (duration || 180)) * 100}%`;
   const seekDisabled = !canControl || !track;
 
   return (
+    <>
+    <p
+      role="status"
+      className={player.notice ? "fixed bottom-[100px] sm:bottom-[110px] left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] bg-white text-black text-sm font-bold px-4 py-2.5 rounded-full shadow-2xl animate-fade-in text-center" : "sr-only"}
+    >
+      {player.notice}
+    </p>
     <section aria-label="Player" className={`fixed bottom-0 left-0 right-0 border-t border-white/[0.05] px-3 sm:px-6 py-3 flex items-center justify-between h-[85px] sm:h-[90px] transition-all duration-300 ${expanded ? 'z-[50] bg-transparent border-transparent' : 'z-50 bg-[#0a0a0a]'}`}>
 
       {/* Mobile Edge Scrubber */}
@@ -103,6 +125,7 @@ function PlayerBar({
             >
               <TrackImage
                 src={track.thumbnail}
+                seed={track.title}
                 alt=""
                 className="w-12 h-12 sm:w-14 sm:h-14 rounded shadow-md object-cover border border-white/5 shrink-0 group-hover:opacity-80 transition group-hover:scale-105"
               />
@@ -115,6 +138,7 @@ function PlayerBar({
                 </span>
               </span>
             </button>
+            <LikeButton track={track} className="shrink-0" />
           </>
         ) : (
           <>
@@ -181,19 +205,46 @@ function PlayerBar({
           <button
             onClick={onTogglePlay}
             disabled={!track}
-            aria-label={isPlaying ? "Pause" : "Play"}
+            aria-label={player.isLoading && isPlaying ? "Loading, press to pause" : isPlaying ? "Pause" : "Play"}
             className="bg-white hover:scale-105 hover:shadow-[0_0_20px_rgba(255,255,255,0.4)] disabled:opacity-30 disabled:scale-100 disabled:shadow-none disabled:cursor-not-allowed text-black w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center transition-all duration-200 shrink-0 shadow-[0_0_10px_rgba(255,255,255,0.2)]"
           >
-            {isPlaying ? <FaPause className="text-xs sm:text-sm" aria-hidden /> : <FaPlay className="text-xs sm:text-sm ml-0.5 sm:ml-1" aria-hidden />}
+            {player.isLoading && isPlaying ? (
+              <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 border-black/80 border-t-transparent animate-spin" aria-hidden />
+            ) : isPlaying ? (
+              <FaPause className="text-xs sm:text-sm" aria-hidden />
+            ) : (
+              <FaPlay className="text-xs sm:text-sm ml-0.5 sm:ml-1" aria-hidden />
+            )}
           </button>
-          <button
-            onClick={onNext}
-            disabled={!track || !canControl}
-            aria-label="Next song"
-            className="rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-30 transition duration-150 p-2"
-          >
-            <FaStepForward className="text-lg sm:text-xl" aria-hidden />
-          </button>
+          {voteSkip ? (
+            <button
+              onClick={voteSkip.onVote}
+              disabled={!track || !voteSkip.available}
+              aria-label={
+                voteSkip.available
+                  ? `Vote to skip, ${voteSkip.votes} of ${voteSkip.needed} votes`
+                  : "Vote to skip, unavailable while the queue is empty"
+              }
+              title={voteSkip.available ? "Vote to skip" : "Nothing queued to skip to"}
+              className="relative rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-30 transition duration-150 p-2"
+            >
+              <FaStepForward className="text-lg sm:text-xl" aria-hidden />
+              {voteSkip.votes > 0 && (
+                <span aria-hidden className="absolute -top-1 -right-2 text-[10px] font-bold text-brand-text">
+                  {voteSkip.votes}/{voteSkip.needed}
+                </span>
+              )}
+            </button>
+          ) : (
+            <button
+              onClick={onNext}
+              disabled={!track || !canControl}
+              aria-label="Next song"
+              className="rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-30 transition duration-150 p-2"
+            >
+              <FaStepForward className="text-lg sm:text-xl" aria-hidden />
+            </button>
+          )}
           <button
             onClick={onToggleRepeat}
             disabled={!track}
@@ -242,6 +293,7 @@ function PlayerBar({
         </div>
       </div>
     </section>
+    </>
   );
 }
 
