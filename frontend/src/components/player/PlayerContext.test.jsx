@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PlayerProvider, usePlayer } from "./PlayerContext";
@@ -39,9 +39,36 @@ test("solo: the queue plays before the list the song came from", () => {
   act(() => player.next());
   expect(player.currentTrack).toBe(C);
   expect(player.queue).toEqual([]);
-  // Queue empty: carry on through the original list (C is last, so wrap to A).
+});
+
+test("solo: after the last song, autoplay continues with similar songs not just played", async () => {
+  const D = { videoId: "d", title: "D", artist: "Y" };
+  const E = { videoId: "e", title: "E", artist: "Z" };
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    expect(String(url)).toContain("/music/radio/c");
+    return new Response(JSON.stringify([A, D, E])); // A was just played, so skip it
+  }));
+  setup();
+  act(() => player.play(A, [A, B, C]));
   act(() => player.next());
-  expect(player.currentTrack).toBe(A);
+  act(() => player.next());
+  expect(player.currentTrack).toBe(C);
+  act(() => player.next()); // end of the list: no wrap back to A
+  await waitFor(() => expect(player.currentTrack).toEqual(D));
+  expect(player.notice).toContain("songs like");
+  act(() => player.next()); // the similar songs become the new list
+  expect(player.currentTrack).toEqual(E);
+  vi.unstubAllGlobals();
+});
+
+test("autoplay falls back to looping the list if no similar songs load", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("[]")));
+  setup();
+  act(() => player.play(A, [A, B]));
+  act(() => player.next());
+  act(() => player.next());
+  await waitFor(() => expect(player.currentTrack).toBe(A));
+  vi.unstubAllGlobals();
 });
 
 test("solo: play next jumps the queue; remove and reorder work", () => {

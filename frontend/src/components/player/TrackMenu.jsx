@@ -1,16 +1,18 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FaEllipsisH } from "react-icons/fa";
 import { usePlayer } from "./PlayerContext";
 import useBasePath from "../Hook/useBasePath";
-import { addToPlaylist, createPlaylist, isLiked, toggleLike, useLibrary } from "../../lib/library";
+import { addToPlaylist, createPlaylist, isLiked, removeFromPlaylist, toggleLike, useLibrary } from "../../lib/library";
 
 /**
  * "More options" for a song. Follows the WAI-ARIA menu button pattern:
  * arrow keys move, Home/End jump, Escape closes and returns focus.
  */
-function TrackMenu({ track, extraItems = [], className = "" }) {
+function TrackMenu({ track, extraItems = [], className = "", queueActions = true }) {
   const [open, setOpen] = useState(false);
+  const [naming, setNaming] = useState(false); // "Add to new playlist" asks for a name in place
+  const [placement, setPlacement] = useState({ left: false, up: false });
   const [announce, setAnnounce] = useState("");
   const player = usePlayer();
   const library = useLibrary();
@@ -22,6 +24,7 @@ function TrackMenu({ track, extraItems = [], className = "" }) {
 
   const close = (refocus = true) => {
     setOpen(false);
+    setNaming(false);
     if (refocus) buttonRef.current?.focus();
   };
 
@@ -31,14 +34,16 @@ function TrackMenu({ track, extraItems = [], className = "" }) {
   };
 
   const items = [
-    player.canControl && {
+    // The row's own actions (move, remove) first: they're what you came for.
+    ...extraItems.map((item) => ({ ...item, run: () => (item.run(), close()) })),
+    player.canControl && queueActions && {
       label: "Play next",
       run: () => {
         player.addToQueue(track, true);
         done(`${track.title} will play next`);
       },
     },
-    player.canControl && {
+    player.canControl && queueActions && {
       label: "Add to queue",
       run: () => {
         player.addToQueue(track);
@@ -53,36 +58,57 @@ function TrackMenu({ track, extraItems = [], className = "" }) {
         done(liked ? "Removed from liked songs" : "Added to liked songs");
       },
     },
-    ...library.playlists.slice(0, 8).map((p) => ({
-      label: `Add to ${p.name}`,
-      run: () => {
-        addToPlaylist(p.id, track);
-        done(`Added to ${p.name}`);
-      },
-    })),
+    // Same toggle as liked songs: offer to remove it from playlists it's already in.
+    ...library.playlists.slice(0, 8).map((p) =>
+      p.tracks.some((t) => t.videoId === track.videoId)
+        ? {
+            label: `Remove from ${p.name}`,
+            run: () => {
+              removeFromPlaylist(p.id, track.videoId);
+              done(`Removed from ${p.name}`);
+            },
+          }
+        : {
+            label: `Add to ${p.name}`,
+            run: () => {
+              addToPlaylist(p.id, track);
+              done(`Added to ${p.name}`);
+            },
+          }
+    ),
     {
       label: "Add to new playlist…",
-      run: () => {
-        const name = window.prompt("Name your new playlist", track.title);
-        if (name === null) return close();
-        createPlaylist(name, track);
-        done(`Created playlist ${name.trim() || "My playlist"}`);
-      },
+      run: () => setNaming(true),
     },
     track.artistId && { label: "Go to artist", run: () => navigate(`${base}/artist/${track.artistId}`) },
     track.albumId && { label: "Go to album", run: () => navigate(`${base}/album/${track.albumId}`) },
-    ...extraItems.map((item) => ({ ...item, run: () => (item.run(), close()) })),
   ].filter(Boolean);
+
+  // Open towards whichever side has room, so the clipping container (main, sidebar, drawer) never cuts it off.
+  useLayoutEffect(() => {
+    if (!open) return;
+    setPlacement({ left: false, up: false });
+  }, [open]);
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu || placement.left || placement.up) return;
+    const box = (buttonRef.current.closest("main, aside, [role=dialog]") ?? document.documentElement).getBoundingClientRect();
+    const m = menu.getBoundingClientRect();
+    const b = buttonRef.current.getBoundingClientRect();
+    const left = m.left < box.left + 4;
+    const up = m.bottom > box.bottom - 4 && b.top - m.height - 4 > box.top;
+    if (left || up) setPlacement({ left, up });
+  }, [open, naming, placement]);
 
   useEffect(() => {
     if (!open) return undefined;
-    menuRef.current?.querySelector('[role="menuitem"]')?.focus();
+    menuRef.current?.querySelector('[role="menuitem"], input')?.focus();
     const onPointer = (e) => {
       if (!menuRef.current?.contains(e.target) && !buttonRef.current?.contains(e.target)) close(false);
     };
     document.addEventListener("pointerdown", onPointer);
     return () => document.removeEventListener("pointerdown", onPointer);
-  }, [open]);
+  }, [open, naming]);
 
   const onKeyDown = (e) => {
     const nodes = [...menuRef.current.querySelectorAll('[role="menuitem"]')];
@@ -117,14 +143,54 @@ function TrackMenu({ track, extraItems = [], className = "" }) {
       >
         <FaEllipsisH aria-hidden />
       </button>
-      {open && (
+      {open && naming && (
+        <form
+          ref={menuRef}
+          id={menuId}
+          aria-label={`New playlist with ${track.title}`}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              close();
+            }
+          }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = new FormData(e.currentTarget).get("name");
+            createPlaylist(String(name), track);
+            done(`Created playlist ${String(name).trim() || "My playlist"}`);
+          }}
+          className={`absolute ${placement.left ? "left-0" : "right-0"} ${placement.up ? "bottom-full mb-1" : "top-full mt-1"} z-40 w-[240px] bg-[#1c1c1c] border border-white/10 rounded-xl shadow-2xl p-3 pop-in`}
+        >
+          <label htmlFor={`${menuId}-name`} className="block text-[11px] font-bold uppercase tracking-wider text-[#b3b3b3] mb-1.5">
+            New playlist
+          </label>
+          <input
+            id={`${menuId}-name`}
+            name="name"
+            defaultValue={track.title}
+            maxLength={60}
+            onFocus={(e) => e.target.select()}
+            className="w-full bg-[#111] border border-white/10 focus:border-brand/60 rounded-lg px-3 py-2 text-sm text-white"
+          />
+          <div className="flex gap-2 mt-2.5">
+            <button type="button" onClick={() => close()} className="flex-1 text-sm font-bold text-[#b3b3b3] hover:text-white py-1.5 rounded-full">
+              Cancel
+            </button>
+            <button type="submit" className="flex-1 bg-brand hover:bg-brand-hover text-white text-sm font-bold py-1.5 rounded-full">
+              Create
+            </button>
+          </div>
+        </form>
+      )}
+      {open && !naming && (
         <ul
           ref={menuRef}
           id={menuId}
           role="menu"
           aria-label={`Options for ${track.title}`}
           onKeyDown={onKeyDown}
-          className="absolute right-0 top-full mt-1 z-40 min-w-[200px] max-w-[260px] bg-[#1c1c1c] border border-white/10 rounded-xl shadow-2xl py-1.5"
+          className={`absolute ${placement.left ? "left-0" : "right-0"} ${placement.up ? "bottom-full mb-1" : "top-full mt-1"} z-40 min-w-[200px] max-w-[260px] bg-[#1c1c1c] border border-white/10 rounded-xl shadow-2xl py-1.5`}
         >
           {items.map((item) => (
             <li key={item.label} role="none">

@@ -1,5 +1,5 @@
 import React from "react";
-import { FaPlay, FaPause } from "react-icons/fa";
+import { FaPlay, FaPause, FaRandom } from "react-icons/fa";
 import TrackImage from "./TrackImage";
 import TrackMenu from "./TrackMenu";
 import LikeButton from "./LikeButton";
@@ -22,9 +22,26 @@ function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems
               isCurrent ? "bg-white/[0.06]" : ""
             }`}
           >
-            <span className="text-sm text-[#a7a7a7] font-mono text-center tabular-nums" aria-hidden>
-              {playing ? <FaPause className="mx-auto text-brand-text text-xs" /> : index + 1}
-            </span>
+            {/* Mouse shortcut for play/pause; the title button is the accessible control, so this one is hidden from AT. */}
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden
+              disabled={!player.canControl}
+              onClick={() => player.play(track, tracks)}
+              className="h-8 flex items-center justify-center text-sm text-[#a7a7a7] font-mono tabular-nums rounded-full enabled:hover:text-white disabled:cursor-default"
+            >
+              {playing ? (
+                <FaPause className="text-brand-text text-xs" />
+              ) : (
+                <>
+                  <span className={player.canControl ? "group-hover:hidden" : ""}>
+                    {isCurrent ? <FaPlay className="text-brand-text text-xs" /> : index + 1}
+                  </span>
+                  {player.canControl && <FaPlay className="hidden group-hover:block text-xs text-white" />}
+                </>
+              )}
+            </button>
 
             <div className="flex items-center gap-3 min-w-0">
               {showArt && <TrackImage src={track.thumbnail} seed={track.title} alt="" className="w-10 h-10 rounded object-cover shrink-0" />}
@@ -35,7 +52,7 @@ function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems
                   disabled={!player.canControl}
                   aria-label={`${playing ? "Pause" : "Play"} ${track.title} by ${track.artist}`}
                   aria-current={isCurrent ? "true" : undefined}
-                  className={`block max-w-full text-left text-sm font-bold truncate enabled:hover:underline disabled:cursor-default ${
+                  className={`block max-w-full text-left text-sm font-bold truncate select-none enabled:hover:underline disabled:cursor-default ${
                     isCurrent ? "text-brand-text" : "text-white"
                   }`}
                 >
@@ -64,17 +81,38 @@ function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems
   );
 }
 
+/** Every song once, in random order (Fisher–Yates). */
+export function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 export function PlayAllButton({ tracks, label = "Play" }) {
   const player = usePlayer();
   if (!player.canControl || tracks.length === 0) return null;
   return (
-    <button
-      type="button"
-      onClick={() => player.playAll(tracks)}
-      className="bg-brand hover:bg-brand-hover hover:scale-105 text-white font-bold rounded-full px-6 py-3 flex items-center gap-2 transition shadow-lg shadow-brand/30"
-    >
-      <FaPlay aria-hidden className="text-sm" /> {label}
-    </button>
+    <div className="flex items-center gap-2.5">
+      <button
+        type="button"
+        onClick={() => player.playAll(tracks)}
+        className="bg-brand hover:bg-brand-hover hover:scale-105 text-white font-bold rounded-full px-6 py-3 flex items-center gap-2 transition shadow-lg shadow-brand/30"
+      >
+        <FaPlay aria-hidden className="text-sm" /> {label}
+      </button>
+      {tracks.length > 1 && (
+        <button
+          type="button"
+          onClick={() => player.playAll(shuffled(tracks))}
+          className="border border-white/15 hover:border-white/40 hover:scale-105 text-white font-bold rounded-full px-5 py-3 flex items-center gap-2 transition"
+        >
+          <FaRandom aria-hidden className="text-sm" /> Shuffle
+        </button>
+      )}
+    </div>
   );
 }
 

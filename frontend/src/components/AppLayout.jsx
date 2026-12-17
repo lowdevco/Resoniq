@@ -9,9 +9,12 @@ import {
   FaCog,
   FaSearch,
   FaUserFriends,
+  FaComments,
+  FaListUl,
   FaHome,
   FaBook,
   FaKeyboard,
+  FaLink,
 } from "react-icons/fa";
 import RoomSettings from "./RoomSettings";
 import RoomLobby from "./RoomLobby";
@@ -21,6 +24,7 @@ import SearchBox from "./SearchBox";
 import RoomPanel from "./room/RoomPanel";
 import QueueList from "./room/QueueList";
 import ReactionLayer from "./room/ReactionLayer";
+import LeaveRoomConfirm from "./room/LeaveRoomConfirm";
 import ProfileMenu from "./ProfileMenu";
 import NowPlaying from "./player/NowPlaying";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
@@ -176,7 +180,26 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
 
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [roomTab, setRoomTab] = useState("queue");
+  // Chat messages from others since the chat was last on screen (history on join doesn't count).
+  const [chatSeenAt, setChatSeenAt] = useState(() => Date.now() / 1000);
+  const chatVisible = roomTab === "chat" && !showSettings && (leftSidebarOpen || mobileMenuOpen);
+  const unreadChat = chatVisible ? 0 : room.messages.filter((m) => m.ts > chatSeenAt && m.from.id !== room.you).length;
+  useEffect(() => {
+    if (chatVisible) setChatSeenAt(Date.now() / 1000);
+  }, [chatVisible, room.messages.length]);
+
+  const openRoomTab = (tab) => {
+    setLeftSidebarOpen(true);
+    setShowSettings(false);
+    setRoomTab(tab);
+    setTimeout(() => document.querySelector(`#room-sidebar #room-tab-${tab}`)?.focus(), 350);
+  };
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [inviteFallback, setInviteFallback] = useState(""); // clipboard blocked: show the link to copy by hand
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const mainRef = useRef(null);
@@ -229,11 +252,13 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
   const drawerCloseRef = useRef(null);
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   useEffect(() => {
+    // The drawer sits over the player bar; take the player out of reach while it's open.
+    document.querySelector('section[aria-label="Player"]')?.toggleAttribute("inert", mobileMenuOpen);
     if (!mobileMenuOpen) return undefined;
     const returnTo = menuButtonRef.current;
     drawerCloseRef.current?.focus();
     const onKey = (e) => {
-      if (e.key === "Escape") closeMobileMenu();
+      if (e.key === "Escape" && !e.defaultPrevented) closeMobileMenu(); // a menu inside handled it
     };
     document.addEventListener("keydown", onKey);
     return () => {
@@ -243,8 +268,40 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
   }, [mobileMenuOpen, closeMobileMenu]);
 
   const leaveRoom = () => {
+    setLeftSidebarOpen(true);
+    setShowSettings(false);
+    setLeaveOpen(true);
+  };
+
+  const confirmLeave = () => {
     if (!roomCode) return;
-    apiFetch("/api/leave-room", { method: "POST" }).then(() => navigate("/"));
+    setLeaving(true);
+    apiFetch("/api/leave-room", { method: "POST" })
+      .then(() => navigate("/"))
+      .finally(() => {
+        setLeaving(false);
+        setLeaveOpen(false);
+      });
+  };
+
+  // Opening /room/CODE joins the room directly, so the invite is just that link.
+  const shareInvite = async () => {
+    const url = `${window.location.origin}/room/${roomCode}`;
+    if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+      try {
+        await navigator.share({ title: "Join my Resoniq room", text: `Listen with me on Resoniq (room ${roomCode})`, url });
+        return;
+      } catch (e) {
+        if (e.name === "AbortError") return; // they closed the share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2500);
+    } catch {
+      setInviteFallback(url);
+    }
   };
 
   const copyRoomCode = () => {
@@ -264,10 +321,28 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
 
           {roomCode && (
             <div className="flex flex-col gap-6 items-center pt-6 border-t border-white/[0.05] w-full">
-              <div className="flex flex-col items-center gap-1.5 text-[#b3b3b3]" title="Active listeners" role="img" aria-label={`${userCount} active listeners`}>
-                <FaUserFriends className="text-xl" aria-hidden />
-                <span className="text-[10px] font-bold" aria-hidden>{userCount}</span>
-              </div>
+              {[
+                { tab: "queue", icon: FaListUl, label: "Up next", count: room.queue.length, title: `Up next, ${room.queue.length} songs` },
+                { tab: "chat", icon: FaComments, label: "Chat", badge: unreadChat, title: unreadChat ? `Chat, ${unreadChat} unread` : "Chat" },
+                { tab: "people", icon: FaUserFriends, label: "People", count: userCount, title: `People, ${userCount} listening` },
+              ].map(({ tab, icon: Icon, count, badge, title }) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => openRoomTab(tab)}
+                  className="relative flex flex-col items-center gap-1 p-2 rounded-lg text-[#b3b3b3] hover:text-white hover:bg-white/5 transition"
+                  title={title}
+                  aria-label={title}
+                >
+                  <Icon className="text-xl" aria-hidden />
+                  {count > 0 && <span className="text-[10px] font-bold leading-none" aria-hidden>{count}</span>}
+                  {badge > 0 && (
+                    <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-brand text-white text-[10px] font-bold leading-4 text-center" aria-hidden>
+                      {badge > 9 ? "9+" : badge}
+                    </span>
+                  )}
+                </button>
+              ))}
               <div className="text-brand" title={isHost ? "Host" : "Listener"} role="img" aria-label={isHost ? "You are the host" : "You are a listener"}>
                 {isHost ? <FaCrown className="text-xl" aria-hidden /> : <FaHeadphones className="text-xl" aria-hidden />}
               </div>
@@ -340,12 +415,34 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
             {copied ? "Copied to clipboard" : "Click to copy code"}
           </span>
         </button>
+        <button
+          type="button"
+          onClick={shareInvite}
+          className="-mt-2 w-full flex items-center justify-center gap-2 rounded-full border border-white/10 hover:border-brand/40 hover:bg-white/[0.04] py-2.5 text-sm font-bold text-white transition"
+        >
+          <FaLink aria-hidden className="text-xs text-brand-text" />
+          <span aria-live="polite">{linkCopied ? "Invite link copied!" : "Share invite link"}</span>
+        </button>
+        {inviteFallback && (
+          <div className="-mt-2 pop-in">
+            <label htmlFor="invite-link" className="block text-[11px] text-[#a7a7a7] mb-1 px-1">Copy this invite link</label>
+            <input
+              id="invite-link"
+              readOnly
+              autoFocus
+              value={inviteFallback}
+              onFocus={(e) => e.target.select()}
+              onBlur={() => setInviteFallback("")}
+              className="w-full bg-[#111] border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
+            />
+          </div>
+        )}
 
         {!connected && (
           <p role="status" className="text-[11px] text-amber-400 font-medium text-center -mt-3">Reconnecting…</p>
         )}
 
-        <RoomPanel room={room} isHost={isHost} />
+        <RoomPanel room={room} isHost={isHost} tab={roomTab} onTabChange={setRoomTab} />
 
         <div className="bg-black/30 border border-white/[0.04] rounded-xl p-4 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -361,12 +458,17 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
           )}
         </div>
 
-        <button
-          onClick={leaveRoom}
-          className="w-full bg-transparent hover:bg-[#e91429]/10 border border-[#e91429] text-[#ff4d5e] hover:text-white font-bold transition-all duration-150 py-2.5 rounded-full text-sm flex items-center justify-center gap-2"
-        >
-          <FaSignOutAlt aria-hidden /> Leave room
-        </button>
+        <LeaveRoomConfirm
+          confirming={leaveOpen}
+          onAsk={() => setLeaveOpen(true)}
+          onCancel={() => setLeaveOpen(false)}
+          onConfirm={confirmLeave}
+          leaving={leaving}
+          isHost={isHost}
+          members={room.members}
+          you={room.you}
+          roomCode={roomCode}
+        />
       </div>
     );
   };
@@ -429,14 +531,14 @@ function LayoutBody({ roomCode, room, isHost, roomMode, connected, liveMode, sho
       </header>
 
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-[70] lg:hidden flex">
           <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={closeMobileMenu} aria-hidden />
           <div
             id="room-drawer"
             role="dialog"
             aria-modal="true"
             aria-label="Menu"
-            className="relative w-[min(20rem,88vw)] bg-[#0a0a0a] h-full flex flex-col shadow-2xl overflow-y-auto animate-slide-in p-5 pb-[100px] sm:pb-[110px]"
+            className="relative w-[min(20rem,88vw)] bg-[#0a0a0a] h-full flex flex-col shadow-2xl overflow-y-auto animate-slide-in p-5"
           >
             <div className="flex items-center justify-end pb-2">
               <button ref={drawerCloseRef} onClick={closeMobileMenu} className="p-2 -m-2 rounded-lg text-[#b3b3b3] hover:text-white" aria-label="Close menu">

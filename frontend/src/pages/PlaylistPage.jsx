@@ -5,7 +5,7 @@ import TrackList, { PlayAllButton } from "../components/player/TrackList";
 import PlaylistCover from "../components/player/PlaylistCover";
 import usePageMeta from "../components/Hook/usePageMeta";
 import useBasePath from "../components/Hook/useBasePath";
-import { deletePlaylist, moveInPlaylist, removeFromPlaylist, renamePlaylist, useLibrary } from "../lib/library";
+import { deletePlaylist, moveInPlaylist, renamePlaylist, useLibrary } from "../lib/library";
 import { PageError } from "./PageState";
 
 function PlaylistPage() {
@@ -16,6 +16,7 @@ function PlaylistPage() {
   const playlist = library.playlists.find((p) => p.id === playlistId);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   usePageMeta({ title: playlist ? playlist.name : "Playlist", path: `/playlist/${playlistId}`, noindex: true });
 
@@ -73,20 +74,44 @@ function PlaylistPage() {
         >
           <FaPen aria-hidden />
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (window.confirm(`Delete “${playlist.name}”? This can't be undone.`)) {
-              deletePlaylist(playlist.id);
-              navigate(`${base}/library`);
-            }
-          }}
-          className="p-3 rounded-full text-[#b3b3b3] hover:text-red-400 hover:bg-white/10 transition"
-          aria-label="Delete playlist"
-          title="Delete"
-        >
-          <FaTrash aria-hidden />
-        </button>
+        {confirmDelete ? (
+          <div
+            role="group"
+            aria-label="Say goodbye to this playlist?"
+            onKeyDown={(e) => e.key === "Escape" && setConfirmDelete(false)}
+            className="pop-in flex flex-wrap items-center gap-2 rounded-full border border-[#e91429]/40 bg-[#e91429]/[0.06] pl-4 pr-1.5 py-1.5"
+          >
+            <span className="text-sm text-white font-bold">Say goodbye to this playlist?</span>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirmDelete(false)}
+              className="text-sm font-bold text-[#d4d4d4] hover:text-white px-3 py-1.5 rounded-full"
+            >
+              Keep it
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                deletePlaylist(playlist.id);
+                navigate(`${base}/library`);
+              }}
+              className="bg-[#e91429] hover:bg-[#ff2a3d] text-white text-sm font-bold px-4 py-1.5 rounded-full"
+            >
+              Delete it
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+            className="p-3 rounded-full text-[#b3b3b3] hover:text-red-400 hover:bg-white/10 transition"
+            aria-label="Delete playlist"
+            title="Delete"
+          >
+            <FaTrash aria-hidden />
+          </button>
+        )}
       </div>
 
       {count ? (
@@ -96,7 +121,6 @@ function PlaylistPage() {
           extraItems={(track, index) => [
             index > 0 && { label: "Move up", run: () => moveInPlaylist(playlist.id, track.videoId, index - 1) },
             index < count - 1 && { label: "Move down", run: () => moveInPlaylist(playlist.id, track.videoId, index + 1) },
-            { label: "Remove from this playlist", run: () => removeFromPlaylist(playlist.id, track.videoId) },
           ].filter(Boolean)}
         />
       ) : (

@@ -49,6 +49,8 @@ function subscribe(listener) {
   };
 }
 
+export const getLibrary = () => state;
+
 export function useLibrary() {
   return useSyncExternalStore(subscribe, () => state);
 }

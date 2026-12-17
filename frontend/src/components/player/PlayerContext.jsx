@@ -3,7 +3,8 @@ import YouTube from "react-youtube";
 import PlayerBar from "./PlayerBar";
 import { expectedPosition, needsSeek } from "../../lib/sync";
 import { canControl as canControlRoom } from "../../lib/roomModes";
-import { addRecent } from "../../lib/library";
+import { addRecent, getLibrary } from "../../lib/library";
+import { loadRadio } from "../Hook/useRecommendations";
 
 const PLAYER_OPTS = {
   height: "100%",
@@ -18,6 +19,8 @@ const AUTOPLAY_CHECK_MS = 6000;
 const SKIP_AFTER_ERROR_MS = 2000;
 const MAX_ERROR_SKIPS = 3;
 const NOTICE_MS = 5000;
+const AUTOPLAY_SKIP_RECENT = 30;
+const AUTOPLAY_NOTICE = "Autoplay:";
 const RESTART_THRESHOLD = 3;
 const SEEK_STEP = 5;
 
@@ -124,14 +127,39 @@ export function PlayerProvider({ room, children }) {
       else start(track);
     };
 
+    // The song before/after the current one in the list it came from; null past either end.
     const neighbour = (step) => {
       const { context: list, currentTrack: track, isShuffle: shuffle } = s();
-      if (list.length === 0) return null;
-      if (step > 0 && shuffle) return list[Math.floor(Math.random() * list.length)];
+      if (step > 0 && shuffle) {
+        const others = list.filter((t) => t.videoId !== track?.videoId);
+        return others.length ? others[Math.floor(Math.random() * others.length)] : null;
+      }
       const index = track ? list.findIndex((t) => t.videoId === track.videoId) : -1;
-      const target = index + step;
-      if (index === -1 || target < 0 || target >= list.length) return list[0];
-      return list[target];
+      if (index === -1) return null;
+      return list[index + step] ?? null;
+    };
+
+    // Out of songs: keep going with similar ones (YouTube Music's radio for this song),
+    // skipping what was just played, instead of looping or stopping.
+    const autoplay = (replaces) => {
+      const seed = s().currentTrack;
+      if (!seed) return;
+      loadRadio(seed.videoId).then((radio) => {
+        if (s().currentTrack?.videoId !== seed.videoId) return; // moved on while loading
+        const played = new Set([seed.videoId, ...getLibrary().recent.slice(0, AUTOPLAY_SKIP_RECENT).map((t) => t.videoId)]);
+        const fresh = radio.filter((t) => !played.has(t.videoId));
+        const list = fresh.length ? fresh : radio.filter((t) => t.videoId !== seed.videoId);
+        if (list.length === 0) {
+          // No similar songs (offline or none found): fall back to looping the list we had.
+          const first = s().context.find((t) => t.videoId !== seed.videoId);
+          if (first) start(first, replaces);
+          else setIsPlaying(false);
+          return;
+        }
+        setContext(list);
+        setNotice(`${AUTOPLAY_NOTICE} songs like “${seed.title}”`);
+        start(list[0], replaces);
+      });
     };
 
     const next = (replaces) => {
@@ -148,6 +176,7 @@ export function PlayerProvider({ room, children }) {
       }
       const track = neighbour(1);
       if (track) start(track, replaces);
+      else autoplay(replaces);
     };
 
     const seek = (time) => {
@@ -381,7 +410,8 @@ export function PlayerProvider({ room, children }) {
     if (event.data === YT_PLAYING) {
       setIsPlaying(true);
       setIsLoading(false);
-      setNotice("");
+      // Playback started: clear "press play"/error notices, but let the autoplay note show for its few seconds.
+      setNotice((n) => (n.startsWith(AUTOPLAY_NOTICE) ? n : ""));
       errorSkips.current = 0;
       setDuration(event.target.getDuration());
     } else if (event.data === YT_BUFFERING) {

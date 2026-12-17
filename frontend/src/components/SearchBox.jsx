@@ -173,7 +173,7 @@ function SearchBox({ base, enabled }) {
         aria-label="Search suggestions"
         hidden={!expanded}
         onMouseDown={(e) => e.preventDefault()}
-        className="absolute left-0 right-0 top-full mt-2 z-50 bg-[#1c1c1c] border border-white/10 rounded-2xl shadow-2xl py-2 max-h-[70dvh] overflow-y-auto"
+        className="absolute left-0 right-0 top-full mt-2 max-sm:fixed max-sm:inset-x-2 max-sm:top-[60px] max-sm:mt-0 z-50 bg-[#1c1c1c] border border-white/10 rounded-2xl shadow-2xl py-2 max-h-[70dvh] overflow-y-auto"
       >
         {options.map((option, i) => {
           const isActive = i === active;

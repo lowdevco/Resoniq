@@ -63,7 +63,6 @@ function TrackCard({ track, list, guest }) {
         </span>
         <span className="flex flex-col min-w-0">
           <span
-            title={track.title}
             className={`font-bold text-sm sm:text-base line-clamp-2 break-words transition-colors max-[450px]:truncate max-[450px]:block ${
               isCurrent ? "text-brand-text" : "text-white"
             }`}
@@ -83,10 +82,10 @@ function TrackCard({ track, list, guest }) {
         </span>
       )}
 
-      <TrackMenu
-        track={track}
-        className="absolute top-5 right-5 max-[450px]:static max-[450px]:ml-2 opacity-0 group-hover/card:opacity-100 focus-within:opacity-100 max-sm:opacity-100 [&>button]:bg-black/70 [&>button]:backdrop-blur-sm"
-      />
+      {/* Positioned wrapper: TrackMenu is itself "relative" for its dropdown. */}
+      <span className="absolute top-5 right-5 z-10 focus-within:z-50 max-[450px]:static max-[450px]:ml-2 opacity-0 group-hover/card:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+        <TrackMenu track={track} className="[&>button]:bg-black/70 [&>button]:backdrop-blur-sm" />
+      </span>
     </li>
   );
 }

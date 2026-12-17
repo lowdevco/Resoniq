@@ -38,11 +38,11 @@ function NowPlaying() {
   return (
     <section
       aria-labelledby="now-playing-title"
-      className="absolute inset-0 flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-12 px-6 pt-16 pb-28 overflow-y-auto animate-fade-in"
+      className="absolute inset-0 flex flex-col lg:flex-row items-center [justify-content:safe_center] gap-6 lg:gap-12 px-6 pt-4 lg:pt-16 pb-28 lg:pb-12 overflow-y-auto animate-fade-in"
     >
       <button
         onClick={close}
-        className="absolute top-4 left-4 sm:top-6 sm:left-8 text-white hover:text-brand transition p-2 bg-white/5 rounded-full hover:bg-white/10 z-10"
+        className="sticky top-0 self-start shrink-0 lg:absolute lg:top-6 lg:left-8 text-white hover:text-brand transition p-2 bg-[#1f1f1f] shadow-lg rounded-full hover:bg-[#2a2a2a] z-10"
         aria-label="Close now playing"
         title="Close (Esc)"
       >
@@ -97,7 +97,7 @@ function NowPlaying() {
           role="region"
           aria-label={`Lyrics for ${track.title}`}
           tabIndex={0}
-          className="w-full max-w-xl lg:max-h-[70dvh] lg:overflow-y-auto bg-black/30 border border-white/[0.06] rounded-2xl p-6"
+          className="w-full max-w-xl max-h-[45dvh] lg:max-h-[60dvh] overflow-y-auto shrink-0 bg-black/30 border border-white/[0.06] rounded-2xl p-6"
         >
           <Lyrics key={track.videoId} videoId={track.videoId} />
         </div>

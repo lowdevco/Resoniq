@@ -94,7 +94,7 @@ function PlayerBar() {
     >
       {player.notice}
     </p>
-    <section aria-label="Player" className={`fixed bottom-0 left-0 right-0 border-t border-white/[0.05] px-3 sm:px-6 py-3 flex items-center justify-between h-[85px] sm:h-[90px] transition-all duration-300 ${expanded ? 'z-[50] bg-transparent border-transparent' : 'z-50 bg-[#0a0a0a]'}`}>
+    <section aria-label="Player" className={`fixed bottom-0 left-0 right-0 border-t border-white/[0.05] px-3 sm:px-6 py-3 md:py-2 flex items-center justify-between gap-4 h-[85px] sm:h-[90px] transition-all duration-300 ${expanded ? 'z-[50] bg-transparent border-transparent' : 'z-50 bg-[#0a0a0a]'}`}>
 
       {/* Mobile Edge Scrubber */}
       <div className={`range-wrap absolute top-0 left-0 right-0 h-1 sm:hidden ${expanded ? 'hidden' : ''}`}>
@@ -114,7 +114,7 @@ function PlayerBar() {
       </div>
 
       {/* Left: Track Info */}
-      <div className={`flex items-center gap-3 min-w-0 pr-2 transition-opacity duration-300 ${expanded ? 'max-md:hidden w-1/3 opacity-100' : 'w-auto max-[500px]:flex-1 sm:w-1/3 opacity-100'}`}>
+      <div className={`flex items-center gap-3 min-w-0 pr-2 transition-opacity duration-300 ${expanded ? 'max-md:hidden w-[28%] opacity-100' : 'w-auto max-[500px]:flex-1 sm:w-[28%] opacity-100'}`}>
         {track ? (
           <>
             <button
@@ -154,10 +154,10 @@ function PlayerBar() {
       </div>
 
       {/* Middle: Controls */}
-      <div className={`flex flex-col md:flex-col-reverse items-center gap-2 transition-all duration-300 ${expanded ? 'w-full max-md:flex-1 md:w-1/3' : 'w-auto max-[500px]:shrink-0 sm:w-1/3'} max-w-[722px]`}>
+      <div className={`flex flex-col md:flex-col-reverse items-center gap-1.5 transition-all duration-300 ${expanded ? 'w-full max-md:flex-1 md:flex-1' : 'w-auto max-[500px]:shrink-0 sm:flex-1'} max-w-[722px]`}>
 
         {/* Progress Bar */}
-        <div className={`w-full items-center gap-2 group ${expanded ? 'flex mb-2 md:mb-0 md:mt-2' : 'hidden sm:flex md:mt-2'}`}>
+        <div className={`w-full items-center gap-2 group ${expanded ? 'flex mb-2 md:mb-0' : 'hidden sm:flex'}`}>
           <span className="text-[11px] text-[#a7a7a7] font-mono min-w-[40px] text-right shrink-0">
             {formatTime(currentTime)}
           </span>
@@ -261,7 +261,7 @@ function PlayerBar() {
       </div>
 
       {/* Right: Volume */}
-      <div className={`hidden md:flex items-center justify-end gap-3 shrink-0 transition-opacity duration-300 ${expanded ? 'max-md:hidden w-1/3' : 'w-1/3 opacity-100'}`}>
+      <div className={`hidden md:flex items-center justify-end gap-3 shrink-0 transition-opacity duration-300 ${expanded ? 'max-md:hidden w-[28%]' : 'w-[28%] opacity-100'}`}>
         <button
           onClick={onToggleMute}
           disabled={!track}

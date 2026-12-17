@@ -5,7 +5,7 @@ import { blend, dayNumber, pickSeeds, reasonFor, tasteProfile } from "../../lib/
 
 const radioCache = new Map();
 
-function loadRadio(videoId) {
+export function loadRadio(videoId) {
   if (!radioCache.has(videoId)) {
     const request = apiFetch(`/music/radio/${encodeURIComponent(videoId)}`)
       .then((r) => (r.ok ? r.json() : []))

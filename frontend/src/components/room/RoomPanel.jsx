@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import QueueList from "./QueueList";
 import ChatBox from "./ChatBox";
 import MemberList from "./MemberList";
@@ -9,8 +9,8 @@ const TABS = [
   { id: "people", label: "People" },
 ];
 
-function RoomPanel({ room, isHost }) {
-  const [tab, setTab] = useState("queue");
+// The open tab lives in the layout so the collapsed sidebar's icons can pick it.
+function RoomPanel({ room, isHost, tab, onTabChange: setTab }) {
   const counts = { queue: room.queue.length, people: room.members.length };
 
   const onKeyDown = (e) => {
