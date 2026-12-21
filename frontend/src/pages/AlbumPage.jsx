@@ -5,27 +5,34 @@ import TrackImage from "../components/player/TrackImage";
 import useApi from "../components/Hook/useApi";
 import usePageMeta from "../components/Hook/usePageMeta";
 import useBasePath from "../components/Hook/useBasePath";
+import { useServer } from "../components/Hook/useServerWake";
+import ServerWake from "../components/ServerWake";
 import { PageError, PageLoading } from "./PageState";
 import { albumPage } from "../../seo/render";
 
 function AlbumPage() {
   const { albumId } = useParams();
   const base = useBasePath();
-  const { data, error, loading } = useApi(`/music/album/${encodeURIComponent(albumId)}`);
+  const server = useServer();
+  const ready = server.status === "ready";
+  const { data, error, loading, status, retry } = useApi(ready ? `/music/album/${encodeURIComponent(albumId)}` : null);
 
   usePageMeta({
-    title: data ? `${data.title} by ${data.artist}` : loading ? "Loading album" : "Album",
+    title: data ? `${data.title} by ${data.artist}` : !ready || loading ? "Loading album" : "Album",
     description: data
-      ? `Listen to ${data.title}${data.year ? ` (${data.year})` : ""} by ${data.artist} free on Resoniq: ${data.tracks.length} songs, lyrics, and listening parties with friends.`
+      ? `Listen to ${data.title}${data.year ? ` (${data.year})` : ""} by ${data.artist} free on Resoniq: ${(data.tracks || []).length} songs, lyrics, and listening parties with friends.`
       : undefined,
     image: data?.thumbnail,
-    path: `/album/${albumId}`,
+    path: `/album/${encodeURIComponent(albumId)}`,
     noindex: Boolean(base) || Boolean(error),
     jsonLd: data ? albumPage(data, albumId).jsonLd : null,
   });
 
-  if (loading) return <PageLoading label="Loading album…" />;
-  if (error) return <PageError title="Couldn't load this album" message={error} />;
+  if (!ready) return <ServerWake status={server.status} elapsed={server.elapsed} onRetry={server.retry} />;
+  if (loading || (!data && !error)) return <PageLoading label="Loading album…" />;
+  if (error) return <PageError title="Couldn't load this album" message={error} onRetry={status !== 404 ? retry : undefined} />;
+
+  const tracks = data.tracks || [];
 
   return (
     <article>
@@ -43,22 +50,22 @@ function AlbumPage() {
           </h1>
           <p className="mt-3 text-sm text-[#b3b3b3]">
             {data.artistId ? (
-              <Link to={`${base}/artist/${data.artistId}`} className="font-bold text-white hover:underline">
+              <Link to={`${base}/artist/${encodeURIComponent(data.artistId)}`} className="font-bold text-white hover:underline">
                 {data.artist}
               </Link>
             ) : (
               <span className="font-bold text-white">{data.artist}</span>
             )}
-            {data.year && <> · {data.year}</>} · {data.tracks.length} {data.tracks.length === 1 ? "song" : "songs"}
+            {data.year && <> · {data.year}</>} · {tracks.length} {tracks.length === 1 ? "song" : "songs"}
           </p>
         </div>
       </header>
 
       <div className="mb-6">
-        <PlayAllButton tracks={data.tracks} />
+        <PlayAllButton tracks={tracks} />
       </div>
 
-      <TrackList tracks={data.tracks} label={`Songs on ${data.title}`} showArt={false} showAlbum={false} />
+      <TrackList tracks={tracks} label={`Songs on ${data.title}`} showArt={false} showAlbum={false} />
     </article>
   );
 }

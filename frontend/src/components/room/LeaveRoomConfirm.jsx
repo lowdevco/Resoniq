@@ -1,13 +1,16 @@
 import React, { useEffect, useId, useRef } from "react";
 import { FaSignOutAlt } from "react-icons/fa";
 
-function copy({ isHost, members, you, roomCode }) {
+function copy({ isHost, members, you, connected = true, roomCode }) {
   if (!isHost) return ["Heading out early?", `The music keeps going. Rejoin any time with ${roomCode}.`];
-  // Members arrive oldest-connection first, which is who the server hands the room to.
-  const next = members.find((m) => m.id !== you);
+  if (!connected || members.length === 0) {
+    return ["Leave this room?", "If an eligible listener can host, the room passes to them; otherwise it closes."];
+  }
+  // Members arrive oldest-connection first; skip unauthenticated guests who can't host.
+  const next = members.find((m) => m.id !== you && m.authenticated !== false);
   return next
-    ? [`Passing the aux to ${next.name}?`, "They pick the songs once you're gone."]
-    : ["Turn the lights off?", "You're the last one here, so the room closes."];
+    ? [`Passing the aux to ${next.name}?`, "If they're eligible to host, the room passes to them; otherwise it closes."]
+    : ["Turn the lights off?", "No eligible listener can take over, so the room closes."];
 }
 
 /**

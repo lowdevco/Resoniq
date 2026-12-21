@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ModePicker from "./ModePicker";
 import { apiFetch } from "../api";
 
@@ -6,6 +6,18 @@ function RoomSettings({ roomCode, mode, onSaved }) {
   const [selectedMode, setSelectedMode] = useState(mode);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setSelectedMode(mode);
+  }, [mode]);
 
   const save = () => {
     setSaving(true);
@@ -19,9 +31,15 @@ function RoomSettings({ roomCode, mode, onSaved }) {
         if (!response.ok) throw new Error("Update failed");
         return response.json();
       })
-      .then((data) => onSaved(data.mode))
-      .catch(() => setErrorMsg("Couldn't save the room mode. Try again."))
-      .finally(() => setSaving(false));
+      .then((data) => {
+        if (mountedRef.current) onSaved(data.mode);
+      })
+      .catch(() => {
+        if (mountedRef.current) setErrorMsg("Couldn't save the room mode. Try again.");
+      })
+      .finally(() => {
+        if (mountedRef.current) setSaving(false);
+      });
   };
 
   return (

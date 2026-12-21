@@ -1,6 +1,6 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import useRoom, { ROOM_NOT_FOUND } from "./UseRoom";
+import useRoom, { ROOM_NOT_FOUND, roomSocketUrl } from "./UseRoom";
 
 class FakeSocket {
   static instances = [];
@@ -44,6 +44,7 @@ describe("useRoom", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -146,5 +147,98 @@ describe("useRoom", () => {
   it("does nothing outside a room", () => {
     renderHook(() => useRoom(undefined));
     expect(FakeSocket.instances).toHaveLength(0);
+  });
+
+  it("uppercases and encodes room codes in socket URLs", () => {
+    expect(roomSocketUrl("ab cd")).toMatch(/\/ws\/room\/AB%20CD\/$/);
+  });
+
+  it("reconnects on missed pong when visible, and keeps alive when pong arrives", () => {
+    const { result } = renderHook(() => useRoom("ABCDEF"));
+    const first = FakeSocket.instances[0];
+    act(() => first.open());
+
+    act(() => vi.advanceTimersByTime(25000));
+    expect(first.sent).toContainEqual({ type: "ping" });
+    act(() => first.message({ type: "pong" }));
+    act(() => vi.advanceTimersByTime(10000));
+    expect(result.current.connected).toBe(true);
+
+    act(() => vi.advanceTimersByTime(15000)); // next ping at 50s
+    act(() => vi.advanceTimersByTime(10000)); // missed pong closes socket
+    expect(first.readyState).toBe(3);
+  });
+
+  it("reconnects immediately on online and visibilitychange, and ignores stale onclose", () => {
+    const { result, rerender } = renderHook(({ code }) => useRoom(code), { initialProps: { code: "AAAAAA" } });
+    const oldSocket = FakeSocket.instances[0];
+    act(() => oldSocket.open());
+
+    rerender({ code: "BBBBBB" });
+    const nextSocket = FakeSocket.instances[1];
+    act(() => nextSocket.open());
+    expect(result.current.connected).toBe(true);
+
+    // Delayed close from previous room must not clobber active room connection.
+    act(() => oldSocket.drop());
+    expect(result.current.connected).toBe(true);
+
+    // Drop active socket and verify online event skips backoff wait.
+    act(() => nextSocket.drop());
+    expect(FakeSocket.instances).toHaveLength(2);
+    act(() => window.dispatchEvent(new Event("online")));
+    expect(FakeSocket.instances).toHaveLength(3);
+  });
+
+  it("returns false from sendMessage when disconnected and surfaces errors", () => {
+    const { result } = renderHook(() => useRoom("ABCDEF"));
+    const socket = FakeSocket.instances[0];
+    expect(result.current.sendMessage({ type: "chat", text: "hi" })).toBe(false);
+
+    act(() => {
+      socket.open();
+      socket.message({ type: "error", code: "transfer_failed", message: "Already hosting" });
+    });
+    expect(result.current.sendMessage({ type: "chat", text: "hi" })).toBe(true);
+    expect(result.current.lastError).toMatchObject({ code: "transfer_failed", message: "Already hosting" });
+  });
+
+  it("holds authReady until second welcome when a session key is present", () => {
+    localStorage.setItem("resoniq-session", "sess-1");
+    const { result } = renderHook(() => useRoom("ABCDEF"));
+    const socket = FakeSocket.instances[0];
+    act(() => {
+      socket.open();
+      socket.message({ type: "welcome", you: "anon-id" });
+    });
+    expect(result.current.authReady).toBe(false);
+    act(() => socket.message({ type: "welcome", you: "real-id" }));
+    expect(result.current.authReady).toBe(true);
+    localStorage.clear();
+  });
+
+  it("tracks authenticated flag, chatLoaded, and clearError", () => {
+    const { result } = renderHook(() => useRoom("ABCDEF"));
+    const socket = FakeSocket.instances[0];
+    act(() => socket.open());
+
+    expect(result.current.chatLoaded).toBe(false);
+    act(() => {
+      socket.message({ type: "welcome", you: "anon:1", authenticated: false });
+      socket.message({ type: "chat_history", messages: [] });
+      socket.message({ type: "error", code: "auth_required", message: "Storage needed" });
+    });
+    expect(result.current.authenticated).toBe(false);
+    expect(result.current.chatLoaded).toBe(true);
+    expect(result.current.lastError?.message).toBe("Storage needed");
+
+    act(() => result.current.clearError());
+    expect(result.current.lastError).toBeNull();
+
+    act(() => {
+      socket.message({ type: "error", code: "transfer_failed", message: "Failed" });
+      socket.message({ type: "room_updated", mode: "open" });
+    });
+    expect(result.current.lastError).toBeNull();
   });
 });

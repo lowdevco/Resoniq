@@ -32,6 +32,9 @@ describe("helpers", () => {
   it("formats times", () => {
     expect(formatTime(0)).toBe("0:00");
     expect(formatTime(125)).toBe("2:05");
+    expect(formatTime(-5)).toBe("0:00");
+    expect(formatTime(Infinity)).toBe("0:00");
+    expect(formatTime(NaN)).toBe("0:00");
   });
 });
 

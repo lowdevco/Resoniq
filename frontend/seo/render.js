@@ -47,9 +47,10 @@ function recording(track) {
 }
 
 export function isoDuration(text) {
-  const parts = String(text ?? "").split(":").map(Number);
-  if (!text || parts.some((n) => !Number.isFinite(n))) return undefined;
-  const [h, m, s] = parts.length === 3 ? parts : [0, ...parts.slice(-2)];
+  if (!text) return undefined;
+  const parts = String(text).trim().split(":").map(Number);
+  if ((parts.length !== 2 && parts.length !== 3) || parts.some((n) => !Number.isInteger(n) || n < 0)) return undefined;
+  const [h, m, s] = parts.length === 3 ? parts : [0, parts[0], parts[1]];
   return `PT${h ? `${h}H` : ""}${m}M${s}S`;
 }
 
@@ -121,15 +122,19 @@ const HEAD_TAGS = [
   /<meta\s+name="description"[^>]*>/i,
   /<link\s+rel="canonical"[^>]*>/i,
   /<meta\s+name="robots"[^>]*>/i,
-  /<meta\s+property="og:(?:url|title|description|image)"[^>]*>/gi,
+  /<meta\s+property="og:(?:url|title|description|image|image:width|image:height|image:alt)"[^>]*>/gi,
   /<meta\s+name="twitter:(?:url|title|description|image)"[^>]*>/gi,
 ];
+
+function safeImageUrl(value) {
+  return typeof value === "string" && /^https?:\/\//i.test(value) ? value : `${ORIGIN}/og-image.png`;
+}
 
 /** Swap the page-specific tags in the built index.html and put readable content inside #app. */
 export function renderHtml(template, page) {
   const url = `${ORIGIN}${page.path}`;
   let html = HEAD_TAGS.reduce((out, pattern) => out.replace(pattern, ""), template);
-  const image = page.image || `${ORIGIN}/og-image.png`;
+  const image = safeImageUrl(page.image);
   const head = [
     `<title>${escapeHtml(page.title)}</title>`,
     `<meta name="description" content="${escapeHtml(page.description)}" />`,
@@ -139,13 +144,15 @@ export function renderHtml(template, page) {
     `<meta property="og:title" content="${escapeHtml(page.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(page.description)}" />`,
     `<meta property="og:image" content="${escapeHtml(image)}" />`,
+    `<meta property="og:image:alt" content="${escapeHtml(page.title)}" />`,
     `<meta name="twitter:url" content="${escapeHtml(url)}" />`,
     `<meta name="twitter:title" content="${escapeHtml(page.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(page.description)}" />`,
     `<meta name="twitter:image" content="${escapeHtml(image)}" />`,
     page.jsonLd ? `<script type="application/ld+json">${safeJson(page.jsonLd)}</script>` : "",
   ].join("\n    ");
-  html = html.replace("</head>", `    ${head}\n  </head>`);
+  // Replacer functions avoid String.replace interpreting $&, $', $$ in artist/song names.
+  html = html.replace("</head>", () => `    ${head}\n  </head>`);
   // React replaces #app's contents on start, so people see the app and crawlers see this.
-  return html.replace('<div id="app"></div>', `<div id="app"><main>${page.body}</main></div>`);
+  return html.replace('<div id="app"></div>', () => `<div id="app"><main>${page.body}</main></div>`);
 }

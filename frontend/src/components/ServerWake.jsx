@@ -31,7 +31,7 @@ function Equalizer() {
   );
 }
 
-function WhileYouWait() {
+function WhileYouWait({ offline = false }) {
   const { liked, recent } = useLibrary();
   const seen = new Set();
   const tracks = [...liked, ...recent].filter((t) => !seen.has(t.videoId) && seen.add(t.videoId)).slice(0, 10);
@@ -40,7 +40,11 @@ function WhileYouWait() {
       <h2 id="wait-heading" className="text-white font-bold text-xl tracking-tight">While you wait</h2>
       {tracks.length ? (
         <>
-          <p className="text-sm text-[#a7a7a7] mt-1 mb-4">Your saved songs play right away. They don’t need the server.</p>
+          <p className="text-sm text-[#a7a7a7] mt-1 mb-4">
+            {offline
+              ? "Your saved songs are ready in this browser. Reconnect to the internet to stream them."
+              : "Your saved songs play right away. They don’t need the server."}
+          </p>
           <TrackList tracks={tracks} label="Your songs" />
         </>
       ) : (
@@ -54,6 +58,7 @@ function WhileYouWait() {
 
 function ServerWake({ status, elapsed, onRetry }) {
   const [messageIndex, setMessageIndex] = useState(0);
+  const browserOffline = typeof navigator !== "undefined" && navigator.onLine === false;
 
   useEffect(() => {
     if (status === "offline") return undefined;
@@ -69,10 +74,12 @@ function ServerWake({ status, elapsed, onRetry }) {
             <FaWifi className="text-2xl text-[#b3b3b3]" />
           </span>
           <h1 id="page-title" tabIndex={-1} className="text-3xl font-extrabold text-white tracking-tight outline-none">
-            Can’t reach the music server
+            {browserOffline ? "You’re offline" : "Can’t reach the music server"}
           </h1>
           <p className="text-[#b3b3b3]">
-            It may still be starting up, or your connection dropped. Your saved songs below still play.
+            {browserOffline
+              ? "Check your internet connection to stream music and join listening rooms."
+              : "It may still be starting up, or your connection dropped. Your saved songs below still play."}
           </p>
           <button
             type="button"
@@ -82,7 +89,7 @@ function ServerWake({ status, elapsed, onRetry }) {
             <FaRedo aria-hidden /> Try again
           </button>
         </section>
-        <WhileYouWait />
+        <WhileYouWait offline={browserOffline} />
       </>
     );
   }

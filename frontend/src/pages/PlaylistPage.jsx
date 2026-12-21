@@ -50,6 +50,13 @@ function PlaylistPage() {
                 className="flex-1 min-w-0 bg-[#1a1a1a] border border-white/10 focus:border-brand/50 rounded-lg px-3 py-2 text-2xl font-bold text-white"
               />
               <button type="submit" className="bg-brand text-white font-bold rounded-lg px-4">Save</button>
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="border border-white/15 text-[#d4d4d4] hover:text-white font-bold rounded-lg px-3"
+              >
+                Cancel
+              </button>
             </form>
           ) : (
             <h1 id="page-title" tabIndex={-1} className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight break-words outline-none">
@@ -60,7 +67,7 @@ function PlaylistPage() {
         </div>
       </header>
 
-      <div className="flex items-center gap-3 mb-6">
+      <div className="flex flex-wrap items-center gap-3 mb-6">
         <PlayAllButton tracks={playlist.tracks} />
         <button
           type="button"

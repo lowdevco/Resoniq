@@ -13,6 +13,7 @@ function ProfileMenu({ name, onRename }) {
     setValue(name);
     const onKey = (e) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         setOpen(false);
         buttonRef.current?.focus();
       }
@@ -20,10 +21,10 @@ function ProfileMenu({ name, onRename }) {
     const onPointer = (e) => {
       if (!rootRef.current?.contains(e.target)) setOpen(false);
     };
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onPointer);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onPointer);
     };
   }, [open, name]);

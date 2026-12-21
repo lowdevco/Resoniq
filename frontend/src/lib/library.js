@@ -8,17 +8,54 @@ const PLAYLIST_LIMIT = 500;
 const EMPTY = { liked: [], recent: [], playlists: [] };
 const TRACK_FIELDS = ["videoId", "title", "artist", "artistId", "album", "albumId", "duration", "thumbnail"];
 
-let state = load();
 const listeners = new Set();
+
+function isValidTrack(track) {
+  return Boolean(track && typeof track === "object" && typeof track.videoId === "string" && track.videoId.trim().length > 0);
+}
+
+function slim(track) {
+  const out = {};
+  for (const field of TRACK_FIELDS) {
+    const value = track[field];
+    if (typeof value !== "string") continue;
+    if (field === "thumbnail" && !/^https?:\/\//i.test(value)) continue;
+    out[field] = value;
+  }
+  return out;
+}
+
+function cleanTracks(list) {
+  return Array.isArray(list) ? list.filter(isValidTrack).map(slim) : [];
+}
+
+function cleanPlaylists(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((p) => p && typeof p === "object" && typeof p.id === "string" && p.id)
+    .map((p) => ({
+      id: p.id,
+      name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 60) : "My playlist",
+      tracks: cleanTracks(p.tracks),
+      createdAt: typeof p.createdAt === "number" && Number.isFinite(p.createdAt) ? p.createdAt : 0,
+    }));
+}
 
 function load() {
   try {
     const parsed = JSON.parse(localStorage.getItem(KEY));
-    return parsed && typeof parsed === "object" ? { ...EMPTY, ...parsed } : EMPTY;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY;
+    return {
+      liked: cleanTracks(parsed.liked),
+      recent: cleanTracks(parsed.recent),
+      playlists: cleanPlaylists(parsed.playlists),
+    };
   } catch {
     return EMPTY;
   }
 }
+
+let state = load();
 
 function commit(next) {
   state = next;
@@ -30,22 +67,19 @@ function commit(next) {
   listeners.forEach((l) => l());
 }
 
-function slim(track) {
-  return Object.fromEntries(TRACK_FIELDS.filter((f) => track[f] != null).map((f) => [f, track[f]]));
+function onStorage(e) {
+  if (e.key === KEY || e.key === null) {
+    state = load();
+    listeners.forEach((l) => l());
+  }
 }
 
 function subscribe(listener) {
+  if (listeners.size === 0) window.addEventListener("storage", onStorage);
   listeners.add(listener);
-  const onStorage = (e) => {
-    if (e.key === KEY) {
-      state = load();
-      listener();
-    }
-  };
-  window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
+    if (listeners.size === 0) window.removeEventListener("storage", onStorage);
   };
 }
 
@@ -76,13 +110,16 @@ export function clearRecent() {
 }
 
 function newId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().slice(0, 8);
+  }
   return Math.random().toString(36).slice(2, 10);
 }
 
 export function createPlaylist(name, firstTrack) {
   const playlist = {
     id: newId(),
-    name: name.trim().slice(0, 60) || "My playlist",
+    name: String(name ?? "").trim().slice(0, 60) || "My playlist",
     tracks: firstTrack ? [slim(firstTrack)] : [],
     createdAt: Date.now(),
   };
@@ -95,7 +132,7 @@ function updatePlaylist(id, change) {
 }
 
 export function renamePlaylist(id, name) {
-  const clean = name.trim().slice(0, 60);
+  const clean = String(name ?? "").trim().slice(0, 60);
   if (clean) updatePlaylist(id, () => ({ name: clean }));
 }
 

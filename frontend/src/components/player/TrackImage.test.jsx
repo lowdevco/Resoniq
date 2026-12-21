@@ -34,3 +34,8 @@ test("images lazy-load and fade in once loaded", () => {
   fireEvent.load(img);
   expect(container.querySelector("img").className).toContain("opacity-100");
 });
+
+test("cover fallback SVGs slice to cover wide banners without pillarboxing", () => {
+  const { container } = render(<TrackImage seed="Artist" className="w-full h-full object-cover object-top" />);
+  expect(container.querySelector("svg").getAttribute("preserveAspectRatio")).toBe("xMidYMin slice");
+});

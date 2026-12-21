@@ -3,20 +3,33 @@ import { apiFetch } from "../../api";
 import { useLibrary } from "../../lib/library";
 import { blend, dayNumber, pickSeeds, reasonFor, tasteProfile } from "../../lib/recommend";
 
+const CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 50;
 const radioCache = new Map();
 
 export function loadRadio(videoId) {
-  if (!radioCache.has(videoId)) {
-    const request = apiFetch(`/music/radio/${encodeURIComponent(videoId)}`)
-      .then((r) => (r.ok ? r.json() : []))
-      .catch(() => [])
-      .then((list) => {
-        if (!Array.isArray(list) || list.length === 0) radioCache.delete(videoId); // retry next time
-        return Array.isArray(list) ? list : [];
-      });
-    radioCache.set(videoId, request);
+  const cached = radioCache.get(videoId);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return cached.promise;
   }
-  return radioCache.get(videoId);
+  if (cached) radioCache.delete(videoId);
+
+  const promise = apiFetch(`/music/radio/${encodeURIComponent(videoId)}`)
+    .then((r) => (r.ok ? r.json() : []))
+    .catch(() => [])
+    .then((list) => {
+      if (!Array.isArray(list) || list.length === 0) {
+        radioCache.delete(videoId); // retry next time
+        return [];
+      }
+      return list;
+    });
+
+  radioCache.set(videoId, { promise, at: Date.now() });
+  while (radioCache.size > MAX_CACHE_ENTRIES) {
+    radioCache.delete(radioCache.keys().next().value);
+  }
+  return promise;
 }
 
 /** "Made for you" picks. The library is read once per visit to Home so liking a pick doesn't reshuffle the list. */

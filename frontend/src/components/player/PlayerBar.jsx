@@ -16,6 +16,7 @@ import TrackImage from "./TrackImage";
 import LikeButton from "./LikeButton";
 import { formatTime } from "../../lib/sync";
 import { usePlayer, usePlayerTime } from "./PlayerContext";
+import { useRoomStatus } from "../Hook/UseRoom";
 
 function VolumeIcon({ muted, volume }) {
   if (muted || volume === 0) return <FaVolumeMute aria-hidden />;
@@ -51,6 +52,7 @@ function Seeker({ currentTime, duration, onSeek, disabled, className }) {
 
 function PlayerBar() {
   const player = usePlayer();
+  const roomStatus = useRoomStatus();
   const { currentTime, duration } = usePlayerTime();
   const {
     currentTrack: track,
@@ -64,6 +66,7 @@ function PlayerBar() {
     inRoom,
     queue,
   } = player;
+  const unauthed = inRoom && !roomStatus.authenticated;
   const onExpand = player.openNowPlaying;
   const onTogglePlay = player.toggle;
   const onSeek = player.seek;
@@ -77,28 +80,29 @@ function PlayerBar() {
     inRoom && !canControl
       ? {
           votes: player.votes,
-          needed: Math.floor(player.memberCount / 2) + 1,
-          available: queue.length > 0,
+          needed: Math.floor((roomStatus.authMemberCount ?? player.memberCount) / 2) + 1,
+          available: queue.length > 0 && !unauthed,
           onVote: player.voteSkip,
         }
       : null;
 
-  const progress = `${(currentTime / (duration || 180)) * 100}%`;
-  const seekDisabled = !canControl || !track;
+  const ratio = duration > 0 ? currentTime / duration : currentTime / 180;
+  const progress = `${Math.max(0, Math.min(100, Number.isFinite(ratio) ? ratio * 100 : 0))}%`;
+  const seekDisabled = !canControl || !track || unauthed;
 
   return (
     <>
     <p
       role="status"
-      className={player.notice ? "fixed bottom-[100px] sm:bottom-[110px] left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] bg-white text-black text-sm font-bold px-4 py-2.5 rounded-full shadow-2xl animate-fade-in text-center" : "sr-only"}
+      className={player.notice ? "fixed bottom-[calc(100px+var(--safe-bottom))] sm:bottom-[calc(110px+var(--safe-bottom))] left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] bg-white text-black text-sm font-bold px-4 py-2.5 rounded-full shadow-2xl animate-fade-in text-center" : "sr-only"}
     >
       {player.notice}
     </p>
-    <section aria-label="Player" className={`fixed bottom-0 left-0 right-0 border-t border-white/[0.05] px-3 sm:px-6 py-3 md:py-2 flex items-center justify-between gap-4 h-[85px] sm:h-[90px] transition-all duration-300 ${expanded ? 'z-[50] bg-transparent border-transparent' : 'z-50 bg-[#0a0a0a]'}`}>
+    <section aria-label="Player" className={`fixed bottom-0 left-0 right-0 border-t pt-3 pb-[calc(0.75rem+var(--safe-bottom))] md:pt-2 md:pb-[calc(0.5rem+var(--safe-bottom))] pl-[calc(0.75rem+var(--safe-left))] sm:pl-[calc(1.5rem+var(--safe-left))] pr-[calc(0.75rem+var(--safe-right))] sm:pr-[calc(1.5rem+var(--safe-right))] flex items-center justify-between gap-2 sm:gap-4 h-[calc(85px+var(--safe-bottom))] sm:h-[calc(90px+var(--safe-bottom))] transition-all duration-300 ${expanded ? 'z-[50] bg-gradient-to-t from-[#050505] via-[#050505]/95 to-transparent border-transparent' : 'z-50 bg-[#0a0a0a] border-white/[0.05]'}`}>
 
       {/* Mobile Edge Scrubber */}
       <div className={`range-wrap absolute top-0 left-0 right-0 h-1 sm:hidden ${expanded ? 'hidden' : ''}`}>
-        <div className="absolute inset-0 bg-[#282828] w-full h-full">
+        <div className="absolute inset-0 bg-[#282828] w-full h-full pointer-events-none">
           <div
             className="h-full transition-colors"
             style={{ width: progress, backgroundColor: 'var(--brand-color)' }}
@@ -109,12 +113,12 @@ function PlayerBar() {
           duration={duration}
           onSeek={onSeek}
           disabled={seekDisabled}
-          className="absolute inset-0 w-full h-full opacity-0 z-10 cursor-pointer"
+          className="absolute -top-3 left-0 w-full h-7 opacity-0 z-10 cursor-pointer"
         />
       </div>
 
       {/* Left: Track Info */}
-      <div className={`flex items-center gap-3 min-w-0 pr-2 transition-opacity duration-300 ${expanded ? 'max-md:hidden w-[28%] opacity-100' : 'w-auto max-[500px]:flex-1 sm:w-[28%] opacity-100'}`}>
+      <div className={`flex items-center gap-2 sm:gap-3 min-w-0 pr-1 sm:pr-2 transition-opacity duration-300 ${expanded ? 'max-md:hidden w-[28%] opacity-100' : 'w-auto max-[500px]:flex-1 sm:w-[28%] opacity-100'}`}>
         {track ? (
           <>
             <button
@@ -138,7 +142,7 @@ function PlayerBar() {
                 </span>
               </span>
             </button>
-            <LikeButton track={track} className="shrink-0" />
+            <LikeButton track={track} className="shrink-0 max-[380px]:hidden" />
           </>
         ) : (
           <>
@@ -196,15 +200,17 @@ function PlayerBar() {
           </button>
           <button
             onClick={onPrev}
-            disabled={!track || !canControl}
+            disabled={!track || !canControl || unauthed}
             aria-label="Previous song"
+            title={canControl && unauthed ? "Enable cookies or site storage to control playback" : undefined}
             className="rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-30 transition duration-150 p-2"
           >
             <FaStepBackward className="text-lg sm:text-xl" aria-hidden />
           </button>
           <button
             onClick={onTogglePlay}
-            disabled={!track}
+            disabled={!track || (canControl && unauthed)}
+            title={canControl && unauthed ? "Enable cookies or site storage to control playback" : undefined}
             aria-label={player.isLoading && isPlaying ? "Loading, press to pause" : isPlaying ? "Pause" : "Play"}
             className="bg-white hover:scale-105 hover:shadow-[0_0_20px_rgba(255,255,255,0.4)] disabled:opacity-30 disabled:scale-100 disabled:shadow-none disabled:cursor-not-allowed text-black w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center transition-all duration-200 shrink-0 shadow-[0_0_10px_rgba(255,255,255,0.2)]"
           >
@@ -221,11 +227,19 @@ function PlayerBar() {
               onClick={voteSkip.onVote}
               disabled={!track || !voteSkip.available}
               aria-label={
-                voteSkip.available
+                unauthed
+                  ? "Vote to skip unavailable. Enable cookies or site storage."
+                  : voteSkip.available
                   ? `Vote to skip, ${voteSkip.votes} of ${voteSkip.needed} votes`
                   : "Vote to skip, unavailable while the queue is empty"
               }
-              title={voteSkip.available ? "Vote to skip" : "Nothing queued to skip to"}
+              title={
+                unauthed
+                  ? "Enable cookies or site storage to vote to skip"
+                  : voteSkip.available
+                  ? "Vote to skip"
+                  : "Nothing queued to skip to"
+              }
               className="relative rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-30 transition duration-150 p-2"
             >
               <FaStepForward className="text-lg sm:text-xl" aria-hidden />
@@ -238,8 +252,9 @@ function PlayerBar() {
           ) : (
             <button
               onClick={onNext}
-              disabled={!track || !canControl}
+              disabled={!track || !canControl || unauthed}
               aria-label="Next song"
+              title={canControl && unauthed ? "Enable cookies or site storage to control playback" : undefined}
               className="rounded-full text-[#b3b3b3] hover:text-white disabled:opacity-30 transition duration-150 p-2"
             >
               <FaStepForward className="text-lg sm:text-xl" aria-hidden />

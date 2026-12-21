@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { FaEllipsisH } from "react-icons/fa";
 import { usePlayer } from "./PlayerContext";
 import useBasePath from "../Hook/useBasePath";
+import { useRoomStatus } from "../Hook/UseRoom";
 import { addToPlaylist, createPlaylist, isLiked, removeFromPlaylist, toggleLike, useLibrary } from "../../lib/library";
 
 /**
@@ -15,6 +16,7 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
   const [placement, setPlacement] = useState({ left: false, up: false });
   const [announce, setAnnounce] = useState("");
   const player = usePlayer();
+  const roomStatus = useRoomStatus();
   const library = useLibrary();
   const navigate = useNavigate();
   const base = useBasePath();
@@ -39,15 +41,31 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
     player.canControl && queueActions && {
       label: "Play next",
       run: () => {
-        player.addToQueue(track, true);
-        done(`${track.title} will play next`);
+        if (player.inRoom && !roomStatus.authenticated) {
+          done("Enable cookies or site storage to update the queue");
+          return;
+        }
+        if (player.inRoom && !roomStatus.connected) {
+          done("Disconnected — couldn't update queue");
+          return;
+        }
+        const ok = player.addToQueue(track, true);
+        done(ok === false ? "Disconnected — couldn't update queue" : `${track.title} will play next`);
       },
     },
     player.canControl && queueActions && {
       label: "Add to queue",
       run: () => {
-        player.addToQueue(track);
-        done(`Added ${track.title} to the queue`);
+        if (player.inRoom && !roomStatus.authenticated) {
+          done("Enable cookies or site storage to update the queue");
+          return;
+        }
+        if (player.inRoom && !roomStatus.connected) {
+          done("Disconnected — couldn't update queue");
+          return;
+        }
+        const ok = player.addToQueue(track);
+        done(ok === false ? "Disconnected — couldn't update queue" : `Added ${track.title} to the queue`);
       },
     },
     {
@@ -59,9 +77,10 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
       },
     },
     // Same toggle as liked songs: offer to remove it from playlists it's already in.
-    ...library.playlists.slice(0, 8).map((p) =>
+    ...library.playlists.map((p) =>
       p.tracks.some((t) => t.videoId === track.videoId)
         ? {
+            key: `playlist-${p.id}`,
             label: `Remove from ${p.name}`,
             run: () => {
               removeFromPlaylist(p.id, track.videoId);
@@ -69,6 +88,7 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
             },
           }
         : {
+            key: `playlist-${p.id}`,
             label: `Add to ${p.name}`,
             run: () => {
               addToPlaylist(p.id, track);
@@ -80,8 +100,8 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
       label: "Add to new playlist…",
       run: () => setNaming(true),
     },
-    track.artistId && { label: "Go to artist", run: () => navigate(`${base}/artist/${track.artistId}`) },
-    track.albumId && { label: "Go to album", run: () => navigate(`${base}/album/${track.albumId}`) },
+    track.artistId && { label: "Go to artist", run: () => navigate(`${base}/artist/${encodeURIComponent(track.artistId)}`) },
+    track.albumId && { label: "Go to album", run: () => navigate(`${base}/album/${encodeURIComponent(track.albumId)}`) },
   ].filter(Boolean);
 
   // Open towards whichever side has room, so the clipping container (main, sidebar, drawer) never cuts it off.
@@ -96,7 +116,7 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
     const m = menu.getBoundingClientRect();
     const b = buttonRef.current.getBoundingClientRect();
     const left = m.left < box.left + 4;
-    const up = m.bottom > box.bottom - 4 && b.top - m.height - 4 > box.top;
+    const up = m.bottom > box.bottom - 4 && (b.top - box.top) > (box.bottom - b.bottom);
     if (left || up) setPlacement({ left, up });
   }, [open, naming, placement]);
 
@@ -190,10 +210,10 @@ function TrackMenu({ track, extraItems = [], className = "", queueActions = true
           role="menu"
           aria-label={`Options for ${track.title}`}
           onKeyDown={onKeyDown}
-          className={`absolute ${placement.left ? "left-0" : "right-0"} ${placement.up ? "bottom-full mb-1" : "top-full mt-1"} z-40 min-w-[200px] max-w-[260px] bg-[#1c1c1c] border border-white/10 rounded-xl shadow-2xl py-1.5`}
+          className={`absolute ${placement.left ? "left-0" : "right-0"} ${placement.up ? "bottom-full mb-1" : "top-full mt-1"} z-40 min-w-[200px] max-w-[260px] max-h-[min(60dvh,320px)] overflow-y-auto bg-[#1c1c1c] border border-white/10 rounded-xl shadow-2xl py-1.5`}
         >
           {items.map((item) => (
-            <li key={item.label} role="none">
+            <li key={item.key || item.label} role="none">
               <button
                 type="button"
                 role="menuitem"

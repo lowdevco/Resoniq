@@ -27,9 +27,19 @@ function TrackImage({ src, alt = "", seed, className = "", ...rest }) {
   const name = seed || alt || src || "Resoniq";
 
   if (!src || failedSrc === src) {
+    const cover = className.includes("object-cover");
+    const top = className.includes("object-top");
     return (
       <span role={alt ? "img" : undefined} aria-label={alt || undefined} aria-hidden={alt ? undefined : true} className={`block overflow-hidden ${className}`}>
-        <Avatar variant="marble" name={name} colors={PALETTES[hash(name) % PALETTES.length]} square size="100%" className="w-full h-full" />
+        <Avatar
+          variant="marble"
+          name={name}
+          colors={PALETTES[hash(name) % PALETTES.length]}
+          square
+          size="100%"
+          preserveAspectRatio={cover ? (top ? "xMidYMin slice" : "xMidYMid slice") : undefined}
+          className="w-full h-full block"
+        />
       </span>
     );
   }

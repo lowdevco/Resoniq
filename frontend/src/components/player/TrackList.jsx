@@ -5,10 +5,13 @@ import TrackMenu from "./TrackMenu";
 import LikeButton from "./LikeButton";
 import { AlbumLink, ArtistLink } from "./TrackLinks";
 import { usePlayer } from "./PlayerContext";
+import { useRoomStatus } from "../Hook/UseRoom";
 
 /** Numbered song rows for albums, playlists and the library. */
 function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems }) {
   const player = usePlayer();
+  const roomStatus = useRoomStatus();
+  const locked = player.inRoom && (!player.canControl || !roomStatus.authenticated);
 
   return (
     <ol aria-label={label} className="flex flex-col">
@@ -27,7 +30,7 @@ function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems
               type="button"
               tabIndex={-1}
               aria-hidden
-              disabled={!player.canControl}
+              disabled={locked}
               onClick={() => player.play(track, tracks)}
               className="h-8 flex items-center justify-center text-sm text-[#a7a7a7] font-mono tabular-nums rounded-full enabled:hover:text-white disabled:cursor-default"
             >
@@ -35,10 +38,10 @@ function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems
                 <FaPause className="text-brand-text text-xs" />
               ) : (
                 <>
-                  <span className={player.canControl ? "group-hover:hidden" : ""}>
+                  <span className={!locked ? "group-hover:hidden" : ""}>
                     {isCurrent ? <FaPlay className="text-brand-text text-xs" /> : index + 1}
                   </span>
-                  {player.canControl && <FaPlay className="hidden group-hover:block text-xs text-white" />}
+                  {!locked && <FaPlay className="hidden group-hover:block text-xs text-white" />}
                 </>
               )}
             </button>
@@ -49,7 +52,7 @@ function TrackList({ tracks, label, showArt = true, showAlbum = true, extraItems
                 <button
                   type="button"
                   onClick={() => player.play(track, tracks)}
-                  disabled={!player.canControl}
+                  disabled={locked}
                   aria-label={`${playing ? "Pause" : "Play"} ${track.title} by ${track.artist}`}
                   aria-current={isCurrent ? "true" : undefined}
                   className={`block max-w-full text-left text-sm font-bold truncate select-none enabled:hover:underline disabled:cursor-default ${
@@ -93,7 +96,8 @@ export function shuffled(list) {
 
 export function PlayAllButton({ tracks, label = "Play" }) {
   const player = usePlayer();
-  if (!player.canControl || tracks.length === 0) return null;
+  const roomStatus = useRoomStatus();
+  if (!player.canControl || (player.inRoom && !roomStatus.authenticated) || tracks.length === 0) return null;
   return (
     <div className="flex items-center gap-2.5">
       <button

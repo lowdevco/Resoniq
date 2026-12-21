@@ -47,10 +47,16 @@ function RoomPanel({ room, isHost, tab, onTabChange: setTab }) {
 
       <div id={`room-panel-${tab}`} role="tabpanel" aria-labelledby={`room-tab-${tab}`}>
         {tab === "queue" && (
-          <QueueList />
+          <QueueList currentName={room.name} members={room.members} you={room.you} />
         )}
         {tab === "chat" && (
-          <ChatBox messages={room.messages} you={room.you} sendMessage={room.sendMessage} />
+          <ChatBox
+            messages={room.messages}
+            you={room.you}
+            connected={room.connected}
+            authenticated={room.authenticated}
+            sendMessage={room.sendMessage}
+          />
         )}
         {tab === "people" && (
           <MemberList

@@ -16,9 +16,10 @@ function RoomLobby() {
 
   const handleJoin = (e) => {
     e.preventDefault();
-    const code = joinCode.trim();
+    const code = joinCode.trim().slice(0, 10);
     if (!code) return;
     setJoinLoading(true);
+    setJoinError("");
 
     apiFetch("/api/join-room", {
       method: "POST",
@@ -29,11 +30,19 @@ function RoomLobby() {
         if (response.ok) {
           const data = await response.json();
           navigate(`/room/${data.code}`);
-        } else {
+        } else if (response.status === 404 || response.status === 400) {
           setJoinError("No room with that code. Check the code and try again.");
+        } else {
+          setJoinError("Server is busy or waking up. Please try again in a moment.");
         }
       })
-      .catch(() => setJoinError("Couldn't reach the server. Check your connection and try again."))
+      .catch((err) => {
+        setJoinError(
+          err?.name === "TimeoutError"
+            ? "The server took too long to respond. It may be waking up—try again."
+            : "Couldn't reach the server. Check your connection and try again."
+        );
+      })
       .finally(() => setJoinLoading(false));
   };
 
@@ -50,7 +59,7 @@ function RoomLobby() {
       .then(async (response) => {
         if (!response.ok) throw new Error("Create failed");
         const data = await response.json();
-        navigate(`/room/${data.code}`);
+        navigate(`/room/${data.code}`, { state: { createdHost: true, mode: data.mode } });
       })
       .catch(() => setCreateError("Could not create the room. Please try again."))
       .finally(() => setCreateLoading(false));
@@ -126,7 +135,7 @@ function RoomLobby() {
                 setJoinError("");
               }}
               placeholder="e.g. ABCDEF"
-              maxLength={10}
+              maxLength={24}
               className={`w-full text-center bg-[#2a2a2a] border ${
                 joinError
                   ? "border-red-500 focus:border-red-500"
@@ -141,7 +150,7 @@ function RoomLobby() {
           </div>
           <button
             type="submit"
-            disabled={joinLoading || !joinCode}
+            disabled={joinLoading || !joinCode.trim()}
             className="w-full bg-brand hover:bg-brand-hover disabled:opacity-50 text-white font-bold py-2 px-4 rounded-lg text-sm transition duration-150"
           >
             {joinLoading ? "Connecting..." : "Join Room"}

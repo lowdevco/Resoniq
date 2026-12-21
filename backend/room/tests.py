@@ -11,9 +11,11 @@ from django.core.management import call_command
 from django.test import Client, TestCase, TransactionTestCase
 from django.utils import timezone
 
+from django.core.cache import caches
+
 from api.models import Room, RoomConnection
 from resoniq.asgi import application
-from room import consumers
+from room import consumers, services
 
 ORIGIN = settings.CORS_ALLOWED_ORIGINS[0]
 TRACK = {'videoId': 'abc', 'title': 'Song', 'artist': 'A', 'thumbnail': 'http://img'}
@@ -76,6 +78,8 @@ async def quiet(ws, event_type, timeout=0.2):
 
 
 class RoomConsumerTests(TransactionTestCase):
+    def setUp(self):
+        caches['throttle'].clear()
     async def join(self, room, session_key=None, *others):
         ws, connected = await connect(room.code, session_key)
         self.assertTrue(connected)
@@ -234,7 +238,7 @@ class RoomConsumerTests(TransactionTestCase):
         room = await database_sync_to_async(Room.objects.get)(host=host_key)
         watcher = await self.join(room, None)  # anonymous: can't take over
 
-        await database_sync_to_async(client.post)('/api/leave-room')
+        await database_sync_to_async(client.post)('/api/leave-room', content_type='application/json')
         self.assertEqual(await recv(watcher, 'room_closed'), {'type': 'room_closed'})
         self.assertEqual(await watcher.receive_output(), {'type': 'websocket.close', 'code': 4404})
 
@@ -246,7 +250,7 @@ class RoomConsumerTests(TransactionTestCase):
         room = await database_sync_to_async(Room.objects.get)(host=host_key)
         guest_ws = await self.join(room, await make_session())
 
-        await database_sync_to_async(client.post)('/api/leave-room')
+        await database_sync_to_async(client.post)('/api/leave-room', content_type='application/json')
         msg = await recv(guest_ws, 'members')
         self.assertEqual(msg['hostId'], guest_ws.you)
         await guest_ws.send_json_to({'type': 'play_song', 'track': TRACK})
@@ -422,6 +426,253 @@ class RoomConsumerTests(TransactionTestCase):
         self.assertEqual((await recv(host_ws, 'reaction'))['emoji'], '🔥')
         await self.close_all(host_ws, guest_ws)
 
+    async def test_fake_cookie_cannot_bypass_auth_or_block_hello_fallback(self):
+        host_key = await make_session()
+        room = await make_room(host_key, mode=Room.Mode.OPEN, current_track=TRACK)
+        host_ws = await self.join(room, host_key)
+        fake_ws = await self.join(room, 'nonexistent-fake-session', host_ws)
+
+        # Fake cookie acts as anonymous: cannot control open party, chat, or vote.
+        await fake_ws.send_json_to({'type': 'play_song', 'track': OTHER_TRACK})
+        await fake_ws.send_json_to({'type': 'chat', 'text': 'spoof'})
+        self.assertTrue(await quiet(host_ws, 'sync_song'))
+        self.assertTrue(await quiet(host_ws, 'chat'))
+
+        # Returning host with expired/wiped cookie can still auth via hello fallback.
+        second_host_ws = await self.join(room, 'expired-cookie-key', host_ws, fake_ws)
+        await second_host_ws.send_json_to({'type': 'hello', 'session': host_key})
+        welcome = await recv(second_host_ws, 'welcome')
+        self.assertEqual(welcome['you'], host_ws.you)
+        await self.close_all(host_ws, fake_ws, second_host_ws)
+
+    async def test_vote_skip_prunes_departing_voter_and_ignores_anonymous(self):
+        room, host_ws, guest_ws = await self.setup_room(current_track=TRACK)
+        third_ws = await self.join(room, await make_session(), host_ws, guest_ws)
+        anon_ws = await self.join(room, None, host_ws, guest_ws, third_ws)
+        await host_ws.send_json_to({'type': 'queue_add', 'track': OTHER_TRACK})
+        await recv(host_ws, 'queue_state')
+
+        # Guest votes (1/3 authed; anon excluded from denominator)
+        await guest_ws.send_json_to({'type': 'vote_skip'})
+        self.assertEqual((await recv(host_ws, 'queue_state'))['votes'], 1)
+
+        # Guest leaves -> vote must be pruned back to 0.
+        await guest_ws.disconnect()
+        q = await recv(host_ws, 'queue_state')
+        self.assertEqual(q['votes'], 0)
+
+        # Remaining authed members = host + third (2); 1 vote is not > 50%, 2 skips (anon ignored).
+        await third_ws.send_json_to({'type': 'vote_skip'})
+        self.assertEqual((await recv(host_ws, 'queue_state'))['votes'], 1)
+        await host_ws.send_json_to({'type': 'vote_skip'})
+        self.assertEqual((await recv(anon_ws, 'sync_song'))['track'], OTHER_TRACK)
+        await self.close_all(host_ws, third_ws, anon_ws)
+
+    async def test_queue_add_over_limit_and_queue_move_rejects_bool(self):
+        room = await make_room(await make_session(), current_track=TRACK)
+        overfull = [{'id': f'i{i}', 'track': {'videoId': f'v{i}'}, 'addedBy': 'A'}
+                    for i in range(services.QUEUE_LIMIT + 5)]
+        await database_sync_to_async(Room.objects.filter(pk=room.pk).update)(queue=overfull)
+        _, added, truncated = await database_sync_to_async(services.queue_add)(
+            room.code, [OTHER_TRACK], 'A', False, 'id-a')
+        self.assertEqual((added, truncated), (0, 1))
+        self.assertIsNone(await database_sync_to_async(services.queue_move)(
+            room.code, 'i0', True))
+        self.assertIsNone(await database_sync_to_async(services.queue_move)(
+            room.code, 'i0', False))
+
+    async def test_clean_track_rejects_bad_ids_and_unsafe_thumbnails(self):
+        self.assertIsNone(services.clean_track({'videoId': '../evil'}))
+        cleaned = services.clean_track({
+            'videoId': 'abc_123',
+            'artistId': 'bad/path',
+            'albumId': 'MPRalb1',
+            'thumbnail': 'javascript:alert(1)',
+            'title': {'nested': 'bad'},
+            'artist': 'Good Artist',
+        })
+        self.assertEqual(cleaned, {
+            'videoId': 'abc_123',
+            'albumId': 'MPRalb1',
+            'artist': 'Good Artist',
+        })
+
+    async def test_stale_pause_seek_rejected_and_position_preserved(self):
+        room, host_ws, guest_ws = await self.setup_room(
+            mode=Room.Mode.OPEN, current_track=TRACK, position=42.0, is_playing=True)
+        # Delayed pause for an older track must not pause current track.
+        await guest_ws.send_json_to({'type': 'pause_song', 'replaces': 'oldtrack', 'currentTime': 5})
+        self.assertTrue(await quiet(host_ws, 'sync_song'))
+
+        # Pause without currentTime preserves existing room position instead of resetting to 0.
+        await host_ws.send_json_to({'type': 'pause_song', 'replaces': 'abc'})
+        msg = await recv(guest_ws, 'sync_song')
+        self.assertFalse(msg['isPlaying'])
+        self.assertEqual(msg['currentTime'], 42.0)
+        # Redundant queue_state is not emitted on pause.
+        self.assertTrue(await quiet(guest_ws, 'queue_state'))
+        await self.close_all(host_ws, guest_ws)
+
+    async def test_rapid_host_reconnect_disconnect_resets_grace_period(self):
+        with patch.object(consumers, 'HOST_GRACE_SECONDS', 0.35):
+            room, host_ws, guest_ws = await self.setup_room()
+            old_host = room.host
+            await host_ws.disconnect()
+            await asyncio.sleep(0.15)
+            host_ws = await self.join(room, old_host, guest_ws)
+            await asyncio.sleep(0.1)
+            await host_ws.disconnect()
+            # 0.2s after second disconnect (0.45s after first): must still be old host.
+            await asyncio.sleep(0.2)
+            self.assertEqual((await reload(room)).host, old_host)
+            # After full second grace period, guest is promoted.
+            await asyncio.sleep(0.25)
+            self.assertNotEqual((await reload(room)).host, old_host)
+        await guest_ws.disconnect()
+
+    async def test_transfer_host_reports_error_when_target_hosts_another_room(self):
+        room, host_ws, guest_ws = await self.setup_room()
+        guest_conn = await database_sync_to_async(
+            RoomConnection.objects.exclude(session_key=room.host).get)(room=room)
+        await make_room(guest_conn.session_key)
+        await host_ws.send_json_to({'type': 'transfer_host', 'to': guest_ws.you})
+        err = await recv(host_ws, 'error')
+        self.assertEqual(err['code'], 'transfer_failed')
+        self.assertEqual((await reload(room)).host, room.host)
+        await self.close_all(host_ws, guest_ws)
+
+    async def test_ping_is_rate_limited_and_oversized_messages_ignored(self):
+        room = await make_room(await make_session())
+        ws = await self.join(room, room.host)
+        await ws.send_to(text_data='x' * (consumers.MAX_MESSAGE_BYTES + 1))
+        self.assertTrue(await ws.receive_nothing())
+        for _ in range(consumers.PING_RATE_LIMIT_MESSAGES + 5):
+            await ws.send_json_to({'type': 'ping'})
+        pongs = 0
+        while not await quiet(ws, 'pong', timeout=0.2):
+            pongs += 1
+        self.assertEqual(pongs, consumers.PING_RATE_LIMIT_MESSAGES)
+        await ws.disconnect()
+
+    async def test_welcome_authenticated_and_auth_required_errors(self):
+        host_key = await make_session()
+        room = await make_room(host_key, mode=Room.Mode.OPEN, current_track=TRACK, queue=[{'id': 'q1', 'track': OTHER_TRACK, 'addedBy': 'H'}])
+        host_ws, connected = await connect(room.code, host_key)
+        self.assertTrue(connected)
+        host_welcome = await recv(host_ws, 'welcome')
+        self.assertTrue(host_welcome['authenticated'])
+        await recv(host_ws, 'members')
+
+        anon_ws, connected = await connect(room.code, None)
+        self.assertTrue(connected)
+        anon_welcome = await recv(anon_ws, 'welcome')
+        self.assertFalse(anon_welcome['authenticated'])
+        members = await recv(anon_ws, 'members')
+        by_id = {m['id']: m for m in members['members']}
+        self.assertTrue(by_id[host_welcome['you']]['authenticated'])
+        self.assertFalse(by_id[anon_welcome['you']]['authenticated'])
+
+        for payload in (
+            {'type': 'vote_skip'},
+            {'type': 'chat', 'text': 'hello'},
+            {'type': 'reaction', 'emoji': '🔥'},
+            {'type': 'play_song', 'track': OTHER_TRACK},
+            {'type': 'queue_add', 'track': OTHER_TRACK},
+        ):
+            await anon_ws.send_json_to(payload)
+            err = await recv(anon_ws, 'error')
+            self.assertEqual(err['code'], 'auth_required')
+
+        # Valid hello upgrades authenticated to True.
+        guest_key = await make_session()
+        await anon_ws.send_json_to({'type': 'hello', 'session': guest_key, 'name': 'Upgraded'})
+        upgraded = await recv(anon_ws, 'welcome')
+        self.assertTrue(upgraded['authenticated'])
+        await self.close_all(host_ws, anon_ws)
+
+    async def test_queue_add_stores_added_by_id_and_emits_queue_full_error(self):
+        room, host_ws, guest_ws = await self.setup_room(current_track=TRACK)
+        await host_ws.send_json_to({'type': 'queue_add', 'track': OTHER_TRACK})
+        queue = (await recv(host_ws, 'queue_state'))['queue']
+        await recv(guest_ws, 'queue_state')
+        self.assertEqual(queue[0]['addedById'], host_ws.you)
+
+        # Adding 120 tracks fills remaining 99 slots and sends queue_full truncation error.
+        batch = [{'videoId': f'b{i}', 'title': f'B{i}'} for i in range(120)]
+        await host_ws.send_json_to({'type': 'queue_add', 'tracks': batch})
+        err = await recv(host_ws, 'error')
+        self.assertEqual(err['code'], 'queue_full')
+        self.assertIn('Added 99', err['message'])
+        queue = (await recv(host_ws, 'queue_state'))['queue']
+        await recv(guest_ws, 'queue_state')
+        self.assertEqual(len(queue), services.QUEUE_LIMIT)
+
+        # Adding when completely full emits queue_full error without broadcasting queue_state.
+        await host_ws.send_json_to({'type': 'queue_add', 'track': OTHER_TRACK})
+        err2 = await recv(host_ws, 'error')
+        self.assertEqual(err2['code'], 'queue_full')
+        self.assertIn('full', err2['message'].lower())
+        self.assertTrue(await quiet(guest_ws, 'queue_state'))
+        await self.close_all(host_ws, guest_ws)
+
+    async def test_concurrent_room_joins_succeed_without_errors(self):
+        room = await make_room(await make_session())
+        sessions = [await make_session() for _ in range(8)]
+        results = await asyncio.gather(*(connect(room.code, s) for s in sessions))
+        sockets = []
+        for ws, connected in results:
+            self.assertTrue(connected)
+            welcome = await recv(ws, 'welcome')
+            self.assertTrue(welcome['authenticated'])
+            sockets.append(ws)
+        self.assertEqual(await connection_count(), 8)
+        await self.close_all(*sockets)
+
+
+class SqliteConfigTests(TestCase):
+    def test_sqlite_wal_configured_for_file_database(self):
+        import os
+        import sqlite3
+        import tempfile
+        from api.apps import _configure_sqlite
+
+        with tempfile.NamedTemporaryFile(suffix='.sqlite3', delete=False) as tf:
+            db_path = tf.name
+        try:
+            class DummyConn:
+                vendor = 'sqlite'
+                settings_dict = {'NAME': db_path}
+
+                def __init__(self, raw):
+                    self.raw = raw
+
+                def cursor(self):
+                    return self.raw.cursor()
+
+            raw = sqlite3.connect(db_path)
+            try:
+                class CtxCursor:
+                    def __init__(self, c):
+                        self.c = c
+                    def __enter__(self):
+                        return self.c
+                    def __exit__(self, *args):
+                        self.c.close()
+                class Wrapper(DummyConn):
+                    def cursor(self):
+                        return CtxCursor(self.raw.cursor())
+                _configure_sqlite(None, Wrapper(raw))
+                mode = raw.execute('PRAGMA journal_mode;').fetchone()[0]
+                timeout = raw.execute('PRAGMA busy_timeout;').fetchone()[0]
+                self.assertEqual(mode.lower(), 'wal')
+                self.assertEqual(timeout, 20000)
+            finally:
+                raw.close()
+        finally:
+            for ext in ('', '-wal', '-shm'):
+                if os.path.exists(db_path + ext):
+                    os.unlink(db_path + ext)
+
 
 class CleanupRoomsTests(TestCase):
     def test_deletes_only_idle_empty_rooms(self):
@@ -441,3 +692,13 @@ class CleanupRoomsTests(TestCase):
         RoomConnection.objects.create(room=room, channel_name='x')
         call_command('cleanup_rooms', '--reset-connections', stdout=StringIO())
         self.assertFalse(RoomConnection.objects.exists())
+
+    def test_stale_connection_hours(self):
+        room = Room.objects.create(host='a')
+        old_conn = RoomConnection.objects.create(room=room, channel_name='old')
+        RoomConnection.objects.filter(pk=old_conn.pk).update(
+            connected_at=timezone.now() - timedelta(hours=30))
+        RoomConnection.objects.create(room=room, channel_name='fresh')
+        call_command('cleanup_rooms', '--stale-connection-hours=24', stdout=StringIO())
+        self.assertEqual(list(RoomConnection.objects.values_list('channel_name', flat=True)),
+                         ['fresh'])

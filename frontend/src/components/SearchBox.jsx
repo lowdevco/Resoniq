@@ -59,13 +59,17 @@ function SearchBox({ base, enabled }) {
       return undefined;
     }
     const seq = ++requestSeq.current;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      apiFetch(`/music/suggest?q=${encodeURIComponent(query)}`)
+      apiFetch(`/music/suggest?q=${encodeURIComponent(query)}`, { signal: controller.signal })
         .then((r) => (r.ok ? r.json() : []))
         .then((list) => seq === requestSeq.current && setSuggestions(Array.isArray(list) ? list : []))
         .catch(() => {});
     }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, enabled]);
 
   const options = [
@@ -124,7 +128,7 @@ function SearchBox({ base, enabled }) {
         e.preventDefault();
         search(value);
       }}
-      className="flex-1 max-w-lg relative group"
+      className="flex-1 min-w-0 max-w-lg relative group"
     >
       <label htmlFor="song-search" className="sr-only">Search songs and artists</label>
       <span className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-[#b3b3b3] group-focus-within:text-brand-text transition-colors">
@@ -173,7 +177,7 @@ function SearchBox({ base, enabled }) {
         aria-label="Search suggestions"
         hidden={!expanded}
         onMouseDown={(e) => e.preventDefault()}
-        className="absolute left-0 right-0 top-full mt-2 max-sm:fixed max-sm:inset-x-2 max-sm:top-[60px] max-sm:mt-0 z-50 bg-[#1c1c1c] border border-white/10 rounded-2xl shadow-2xl py-2 max-h-[70dvh] overflow-y-auto"
+        className="absolute left-0 right-0 top-full mt-2 max-sm:fixed max-sm:inset-x-2 max-sm:top-[calc(60px+var(--safe-top))] max-sm:mt-0 z-50 bg-[#1c1c1c] border border-white/10 rounded-2xl shadow-2xl py-2 max-h-[70dvh] overflow-y-auto"
       >
         {options.map((option, i) => {
           const isActive = i === active;
@@ -181,7 +185,7 @@ function SearchBox({ base, enabled }) {
           return (
             <React.Fragment key={option.key}>
               {first && (
-                <li role="presentation" className="px-4 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a7a7a7]">
+                <li role="none" aria-hidden className="px-4 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a7a7a7]">
                   {option.kind === "song" ? "From your library" : "Suggestions"}
                 </li>
               )}

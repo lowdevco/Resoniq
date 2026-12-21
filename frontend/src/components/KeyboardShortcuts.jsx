@@ -15,10 +15,13 @@ export const SHORTCUTS = [
 ];
 
 function isTyping(target) {
-  return target.closest?.('input, textarea, select, [contenteditable="true"], [role="menu"], [role="slider"]');
+  return Boolean(
+    target?.isContentEditable ||
+      target?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="menu"], [role="slider"]')
+  );
 }
 
-/** Global player shortcuts. Ignored while typing, in menus and on sliders. */
+/** Global player shortcuts. Ignored while typing, in menus, dialogs, and on sliders. */
 export function useKeyboardShortcuts(onHelp) {
   const player = usePlayer();
   const latest = useRef(player);
@@ -27,10 +30,12 @@ export function useKeyboardShortcuts(onHelp) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       const p = latest.current;
       const onButton = e.target.closest?.("button, a");
+      const inScrollablePanel = e.target.closest?.('#lyrics-panel, [role="log"]');
       const run = {
-        " ": !onButton && p.toggle,
+        " ": !onButton && !inScrollablePanel && p.toggle,
         k: p.toggle,
         m: p.toggleMute,
         l: () => p.currentTrack && toggleLike(p.currentTrack),

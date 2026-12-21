@@ -5,6 +5,8 @@ import TrackImage from "../components/player/TrackImage";
 import useApi from "../components/Hook/useApi";
 import usePageMeta from "../components/Hook/usePageMeta";
 import useBasePath from "../components/Hook/useBasePath";
+import { useServer } from "../components/Hook/useServerWake";
+import ServerWake from "../components/ServerWake";
 import ReleaseGrid from "./ReleaseGrid";
 import { PageError, PageLoading } from "./PageState";
 import { artistPage } from "../../seo/render";
@@ -12,23 +14,27 @@ import { artistPage } from "../../seo/render";
 function ArtistPage() {
   const { artistId } = useParams();
   const base = useBasePath();
-  const { data, error, loading } = useApi(`/music/artist/${encodeURIComponent(artistId)}`);
+  const server = useServer();
+  const ready = server.status === "ready";
+  const { data, error, loading, status, retry } = useApi(ready ? `/music/artist/${encodeURIComponent(artistId)}` : null);
   const [expanded, setExpanded] = useState(false);
 
   usePageMeta({
-    title: data ? `${data.name} — songs, albums & lyrics` : loading ? "Loading artist" : "Artist",
+    title: data ? `${data.name} — songs, albums & lyrics` : !ready || loading ? "Loading artist" : "Artist",
     description: data
       ? data.description || `Listen to ${data.name}'s top songs and albums free on Resoniq, and play them with friends in a listening party.`
       : undefined,
     image: data?.thumbnail,
-    path: `/artist/${artistId}`,
+    path: `/artist/${encodeURIComponent(artistId)}`,
     noindex: Boolean(base) || Boolean(error),
     jsonLd: data ? artistPage(data, artistId).jsonLd : null,
   });
 
-  if (loading) return <PageLoading label="Loading artist…" />;
-  if (error) return <PageError title="Couldn't load this artist" message={error} />;
+  if (!ready) return <ServerWake status={server.status} elapsed={server.elapsed} onRetry={server.retry} />;
+  if (loading || (!data && !error)) return <PageLoading label="Loading artist…" />;
+  if (error) return <PageError title="Couldn't load this artist" message={error} onRetry={status !== 404 ? retry : undefined} />;
 
+  const songs = data.songs || [];
   const description = data.description || "";
   const long = description.length > 280;
 
@@ -46,13 +52,13 @@ function ArtistPage() {
       </header>
 
       <div className="flex items-center gap-4 mb-8">
-        <PlayAllButton tracks={data.songs} label="Play top songs" />
+        <PlayAllButton tracks={songs} label="Play top songs" />
       </div>
 
-      {data.songs.length > 0 && (
+      {songs.length > 0 && (
         <section aria-labelledby="top-songs">
           <h2 id="top-songs" className="text-white font-bold text-xl tracking-tight mb-3">Popular songs</h2>
-          <TrackList tracks={data.songs} label={`Popular songs by ${data.name}`} />
+          <TrackList tracks={songs} label={`Popular songs by ${data.name}`} />
         </section>
       )}
 

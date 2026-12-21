@@ -70,3 +70,33 @@ test("survives corrupt storage", () => {
   const { result } = renderHook(() => useLibrary());
   expect(result.current.liked).toEqual([]);
 });
+
+test("validates stored shapes and rejects unsafe thumbnail schemes", () => {
+  localStorage.setItem(
+    "resoniq-library",
+    JSON.stringify({
+      liked: null,
+      recent: [{ videoId: "ok", title: "Ok", thumbnail: "javascript:alert(1)" }, "bad", {}],
+      playlists: [{ id: "p1", name: "Mix", tracks: "oops" }, { name: "No ID" }],
+    })
+  );
+  _reload();
+  const { result } = renderHook(() => useLibrary());
+  expect(result.current.liked).toEqual([]);
+  expect(result.current.recent).toEqual([{ videoId: "ok", title: "Ok" }]);
+  expect(result.current.playlists).toEqual([{ id: "p1", name: "Mix", tracks: [], createdAt: 0 }]);
+});
+
+test("drops non-string track fields from corrupt storage so React never renders objects", () => {
+  localStorage.setItem(
+    "resoniq-library",
+    JSON.stringify({
+      liked: [{ videoId: "bad1", title: { oops: true }, artist: { bad: 1 }, duration: [1, 2] }],
+      recent: [],
+      playlists: [],
+    })
+  );
+  _reload();
+  const { result } = renderHook(() => useLibrary());
+  expect(result.current.liked).toEqual([{ videoId: "bad1" }]);
+});

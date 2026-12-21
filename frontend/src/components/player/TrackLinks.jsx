@@ -8,7 +8,7 @@ export function ArtistLink({ track, className = "" }) {
   const base = useBasePath();
   if (!track.artistId) return <span className={className}>{track.artist}</span>;
   return (
-    <Link to={`${base}/artist/${track.artistId}`} className={`${LINK} ${className}`}>
+    <Link to={`${base}/artist/${encodeURIComponent(track.artistId)}`} className={`${LINK} ${className}`}>
       {track.artist}
     </Link>
   );
@@ -19,7 +19,7 @@ export function AlbumLink({ track, className = "" }) {
   if (!track.album) return null;
   if (!track.albumId) return <span className={className}>{track.album}</span>;
   return (
-    <Link to={`${base}/album/${track.albumId}`} className={`${LINK} ${className}`}>
+    <Link to={`${base}/album/${encodeURIComponent(track.albumId)}`} className={`${LINK} ${className}`}>
       {track.album}
     </Link>
   );

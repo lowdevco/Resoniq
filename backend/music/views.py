@@ -1,27 +1,130 @@
 import hashlib
 import logging
+import queue
 import re
+import threading
+from functools import partial
 
+import requests
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from ytmusicapi import YTMusic
 
+from resoniq.throttling import SafeScopedRateThrottle
+
 logger = logging.getLogger(__name__)
-ytmusic = YTMusic()
+
+YTMUSIC_TIMEOUT_SECONDS = 10
+MAX_CONCURRENT_YTMUSIC = 6
+SEMAPHORE_WAIT_SECONDS = 1.0
+
+
+class UpstreamBusyError(Exception):
+    pass
+
+
+class _YTMusicPool:
+    """Bounded pool of YTMusic clients (one requests.Session per in-flight call).
+
+    Django ASGI runs each HTTP request in a short-lived thread, so a single shared
+    requests.Session is not thread-safe while threading.local() would leak/churn a
+    new session on every request. The pool reuses up to MAX_CONCURRENT_YTMUSIC
+    clients and fails fast when saturated.
+    """
+
+    def __init__(self, size=MAX_CONCURRENT_YTMUSIC, timeout=YTMUSIC_TIMEOUT_SECONDS):
+        self._size = size
+        self._timeout = timeout
+        self._available = queue.LifoQueue(maxsize=size)
+        self._created = 0
+        self._lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(size)
+
+    def _new_client(self):
+        session = requests.Session()
+        session.request = partial(session.request, timeout=self._timeout)
+        return YTMusic(requests_session=session)
+
+    def call(self, method_name, *args, **kwargs):
+        # Allow unittest.mock.patch('music.views.ytmusic.<method>', ...) to intercept cleanly.
+        if method_name in self.__dict__:
+            return self.__dict__[method_name](*args, **kwargs)
+
+        if not self._slots.acquire(timeout=SEMAPHORE_WAIT_SECONDS):
+            raise UpstreamBusyError("Music upstream concurrency limit reached")
+
+        client = None
+        try:
+            try:
+                client = self._available.get_nowait()
+            except queue.Empty:
+                with self._lock:
+                    if self._created < self._size:
+                        self._created += 1
+                        client = self._new_client()
+                if client is None:
+                    client = self._available.get(timeout=SEMAPHORE_WAIT_SECONDS)
+            return getattr(client, method_name)(*args, **kwargs)
+        finally:
+            if client is not None:
+                try:
+                    self._available.put_nowait(client)
+                except queue.Full:
+                    pass
+            self._slots.release()
+
+    def search(self, *args, **kwargs):
+        return self.call('search', *args, **kwargs)
+
+    def get_artist(self, *args, **kwargs):
+        return self.call('get_artist', *args, **kwargs)
+
+    def get_album(self, *args, **kwargs):
+        return self.call('get_album', *args, **kwargs)
+
+    def get_watch_playlist(self, *args, **kwargs):
+        return self.call('get_watch_playlist', *args, **kwargs)
+
+    def get_lyrics(self, *args, **kwargs):
+        return self.call('get_lyrics', *args, **kwargs)
+
+    def get_search_suggestions(self, *args, **kwargs):
+        return self.call('get_search_suggestions', *args, **kwargs)
+
+
+ytmusic = _YTMusicPool()
 
 MAX_QUERY_LENGTH = 200
 CACHE_SECONDS = 10 * 60
+EMPTY_CACHE_SECONDS = 60
 BROWSE_CACHE_SECONDS = 60 * 60
 LYRICS_CACHE_SECONDS = 24 * 60 * 60
-ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{1,64}')
 NOT_FOUND = 'not-found'  # a plain string so it survives the cache
 
 
+def cache_get(key):
+    try:
+        return cache.get(key)
+    except Exception:
+        logger.warning("Cache get failed for %s", key, exc_info=True)
+        return None
+
+
+def cache_set(key, value, ttl):
+    try:
+        cache.set(key, value, ttl)
+    except Exception:
+        logger.warning("Cache set failed for %s", key, exc_info=True)
+
+
 def best_thumbnail(thumbnails):
-    return (thumbnails or [{}])[-1].get('url')
+    if not isinstance(thumbnails, list) or not thumbnails:
+        return None
+    last = thumbnails[-1]
+    return last.get('url') if isinstance(last, dict) else None
 
 
 def square_art(thumbnails):
@@ -32,7 +135,7 @@ def square_art(thumbnails):
 
 def format_track(song, thumbnail=None, album=None):
     """Flat track shape shared by search, artist and album pages."""
-    artists = song.get('artists') or []
+    artists = [a for a in (song.get('artists') or []) if isinstance(a, dict)]
     song_album = song.get('album')
     if isinstance(song_album, dict):
         album = {'name': song_album.get('name'), 'id': song_album.get('id')}
@@ -51,27 +154,36 @@ def format_track(song, thumbnail=None, album=None):
 
 
 def search_songs(query):
-    results = ytmusic.search(query, filter="songs")
+    results = ytmusic.call('search', query, filter="songs") or []
 
     seen_ids = set()
     songs = []
 
     for song in results:
+        if not isinstance(song, dict):
+            continue
         video_id = song.get("videoId")
         if not video_id or video_id in seen_ids:
             continue
 
-        thumbnails = song.get("thumbnails", [])
-        if not thumbnails:
+        thumbnails = song.get("thumbnails")
+        if not isinstance(thumbnails, list) or not thumbnails:
             continue
 
         best_thumb = thumbnails[-1]
-        width = best_thumb.get("width", 1)
-        height = best_thumb.get("height", 1) or 1
+        if not isinstance(best_thumb, dict):
+            continue
+        width = best_thumb.get("width")
+        height = best_thumb.get("height")
+        width = 1 if width is None else width
+        height = 1 if not height else height
 
         # Official studio tracks have square album art (~1:1 aspect ratio)
         # Unofficial YouTube videos/mixes have 16:9 or 4:3 thumbnails.
-        if abs(width / height - 1.0) > 0.1:
+        try:
+            if abs(float(width) / float(height) - 1.0) > 0.1:
+                continue
+        except (TypeError, ValueError, ZeroDivisionError):
             continue
 
         if not best_thumb.get("url"):
@@ -87,32 +199,34 @@ def search_songs(query):
 
 
 def get_artist(artist_id):
-    data = ytmusic.get_artist(artist_id)
+    data = ytmusic.call('get_artist', artist_id) or {}
 
     def releases(section):
+        items = (data.get(section) or {}).get('results') or []
         return [{
             'id': item.get('browseId'),
             'title': item.get('title'),
             'year': item.get('year'),
             'thumbnail': square_art(item.get('thumbnails')),
-        } for item in (data.get(section) or {}).get('results', []) if item.get('browseId')]
+        } for item in items if isinstance(item, dict) and item.get('browseId')]
 
+    song_items = (data.get('songs') or {}).get('results') or []
     return {
         'id': artist_id,
         'name': data.get('name'),
         'description': data.get('description'),
         'thumbnail': best_thumbnail(data.get('thumbnails')),
-        'songs': [format_track(s) for s in (data.get('songs') or {}).get('results', [])
-                  if s.get('videoId')],
+        'songs': [format_track(s) for s in song_items
+                  if isinstance(s, dict) and s.get('videoId')],
         'albums': releases('albums'),
         'singles': releases('singles'),
     }
 
 
 def get_album(album_id):
-    data = ytmusic.get_album(album_id)
+    data = ytmusic.call('get_album', album_id) or {}
     thumbnail = square_art(data.get('thumbnails'))
-    artists = data.get('artists') or []
+    artists = [a for a in (data.get('artists') or []) if isinstance(a, dict)]
     album = {'name': data.get('title'), 'id': album_id}
     return {
         'id': album_id,
@@ -123,8 +237,8 @@ def get_album(album_id):
         'artist': ', '.join(a['name'] for a in artists if a.get('name')),
         'artistId': next((a['id'] for a in artists if a.get('id')), None),
         'thumbnail': thumbnail,
-        'tracks': [format_track(t, thumbnail, album) for t in data.get('tracks') or []
-                   if t.get('videoId') and t.get('isAvailable', True)],
+        'tracks': [format_track(t, thumbnail, album) for t in (data.get('tracks') or [])
+                   if isinstance(t, dict) and t.get('videoId') and t.get('isAvailable', True)],
     }
 
 
@@ -133,16 +247,18 @@ RADIO_SIZE = 25
 
 def get_radio(video_id):
     """Songs YouTube Music would play after this one (its "radio"), minus the song itself."""
-    tracks = ytmusic.get_watch_playlist(video_id, limit=RADIO_SIZE + 1).get('tracks') or []
+    data = ytmusic.call('get_watch_playlist', video_id, limit=RADIO_SIZE + 1) or {}
+    tracks = data.get('tracks') or []
     return [format_track(t) for t in tracks
-            if t.get('videoId') and t['videoId'] != video_id][:RADIO_SIZE]
+            if isinstance(t, dict) and t.get('videoId') and t['videoId'] != video_id][:RADIO_SIZE]
 
 
 def get_lyrics(video_id):
-    browse_id = ytmusic.get_watch_playlist(video_id).get('lyrics')
+    watch = ytmusic.call('get_watch_playlist', video_id) or {}
+    browse_id = watch.get('lyrics')
     if not browse_id:
         return NOT_FOUND
-    lyrics = ytmusic.get_lyrics(browse_id) or {}
+    lyrics = ytmusic.call('get_lyrics', browse_id) or {}
     if not lyrics.get('lyrics'):
         return NOT_FOUND
     return {'lyrics': lyrics['lyrics'], 'source': lyrics.get('source')}
@@ -153,11 +269,11 @@ def unavailable(message):
 
 
 class SearchSong(APIView):
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SafeScopedRateThrottle]
     throttle_scope = "search"
 
     def get(self, request, format=None):
-        query = (request.GET.get("q") or "").strip()
+        query = ' '.join((request.GET.get("q") or "").split())
 
         if not query:
             return Response(
@@ -173,17 +289,21 @@ class SearchSong(APIView):
 
         digest = hashlib.sha256(query.lower().encode()).hexdigest()
         cache_key = f"music-search:{digest}"
-        songs = cache.get(cache_key)
+        songs = cache_get(cache_key)
         if songs is not None:
             return Response(songs)
 
         try:
             songs = search_songs(query)
+        except UpstreamBusyError:
+            logger.warning("Song search rejected: upstream busy")
+            return unavailable("Search is busy right now. Please try again shortly.")
         except Exception:
             logger.exception("Song search failed for query %r", query)
             return unavailable("Search is temporarily unavailable. Please try again.")
 
-        cache.set(cache_key, songs, CACHE_SECONDS)
+        ttl = CACHE_SECONDS if songs else EMPTY_CACHE_SECONDS
+        cache_set(cache_key, songs, ttl)
         return Response(songs)
 
 
@@ -193,7 +313,7 @@ SUGGEST_CACHE_SECONDS = 60 * 60
 
 class SuggestView(APIView):
     """Search-as-you-type completions. Failures return an empty list: suggestions are optional."""
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SafeScopedRateThrottle]
     throttle_scope = "suggest"
 
     def get(self, request, format=None):
@@ -201,38 +321,49 @@ class SuggestView(APIView):
         if not query or len(query) > MAX_SUGGEST_LENGTH:
             return Response([])
         cache_key = f"music-suggest:{hashlib.sha256(query.encode()).hexdigest()}"
-        suggestions = cache.get(cache_key)
+        suggestions = cache_get(cache_key)
         if suggestions is None:
             try:
-                suggestions = [s for s in ytmusic.get_search_suggestions(query) if isinstance(s, str)][:8]
+                raw = ytmusic.call('get_search_suggestions', query) or []
+                suggestions = [s for s in raw if isinstance(s, str)][:8]
+            except UpstreamBusyError:
+                logger.warning("Suggestions skipped: upstream busy")
+                return Response([])
             except Exception:
                 logger.warning("Suggestions failed for %r", query, exc_info=True)
                 return Response([])
-            cache.set(cache_key, suggestions, SUGGEST_CACHE_SECONDS)
+            if suggestions:
+                cache_set(cache_key, suggestions, SUGGEST_CACHE_SECONDS)
+            else:
+                cache_set(cache_key, suggestions, EMPTY_CACHE_SECONDS)
         return Response(suggestions)
 
 
 class BrowseView(APIView):
     """Cached, validated lookup of one YouTube Music item by id."""
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SafeScopedRateThrottle]
     throttle_scope = "browse"
     kind = ''
     loader = None
     ttl = BROWSE_CACHE_SECONDS
 
     def get(self, request, item_id, format=None):
-        if not ID_PATTERN.match(item_id):
+        if not ID_PATTERN.fullmatch(item_id):
             return Response({'error': 'Invalid id'}, status=status.HTTP_400_BAD_REQUEST)
 
         cache_key = f'music-{self.kind}:{item_id}'
-        data = cache.get(cache_key)
+        data = cache_get(cache_key)
         if data is None:
             try:
                 data = type(self).loader(item_id)
+            except UpstreamBusyError:
+                logger.warning("Loading %s %s skipped: upstream busy", self.kind, item_id)
+                return unavailable(f"{self.kind.capitalize()} lookup is busy. Please try again shortly.")
             except Exception:
                 logger.exception("Loading %s %s failed", self.kind, item_id)
                 return unavailable(f"Couldn't load this {self.kind}. Please try again.")
-            cache.set(cache_key, data, self.ttl)
+            ttl = EMPTY_CACHE_SECONDS if data == [] else self.ttl
+            cache_set(cache_key, data, ttl)
 
         if data == NOT_FOUND:
             return Response({'error': f'No {self.kind} found'}, status=status.HTTP_404_NOT_FOUND)

@@ -36,18 +36,24 @@ RENDER_EXTERNAL_HOSTNAME = config("RENDER_EXTERNAL_HOSTNAME", default="")
 if RENDER_EXTERNAL_HOSTNAME:
     ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
 
+_DEFAULT_ORIGINS = (
+    "http://localhost:5173,http://127.0.0.1:5173,https://resoniq-music.vercel.app"
+    if DEBUG
+    else "https://resoniq-music.vercel.app"
+)
+
 CSRF_TRUSTED_ORIGINS = config(
     "CSRF_TRUSTED_ORIGINS",
     cast=lambda v: [origin.strip().rstrip('/')
                     for origin in v.split(",") if origin.strip()],
-    default="http://localhost:5173,http://127.0.0.1:5173,https://resoniq-music.vercel.app"
+    default=_DEFAULT_ORIGINS,
 )
 
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
     cast=lambda v: [origin.strip().rstrip('/')
                     for origin in v.split(",") if origin.strip()],
-    default="http://localhost:5173,http://127.0.0.1:5173,https://resoniq-music.vercel.app"
+    default=_DEFAULT_ORIGINS,
 )
 
 CORS_ALLOW_CREDENTIALS = config(
@@ -55,11 +61,15 @@ CORS_ALLOW_CREDENTIALS = config(
 CORS_ALLOW_HEADERS = (*default_headers, 'x-session-key')
 CORS_EXPOSE_HEADERS = ['X-Session-Key']
 
+# Trust Render's TLS-terminating proxy header so request.is_secure()/scheme are accurate.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 if not DEBUG:
     SESSION_COOKIE_SAMESITE = 'None'
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SAMESITE = 'None'
     CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', cast=int, default=3600)
 
 # Application definition
 
@@ -121,9 +131,19 @@ ASGI_APPLICATION = 'resoniq.asgi.application'
 DATABASES = {
     'default': dj_database_url.config(
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
-        conn_max_age=600,
+        # Under ASGI, each HTTP request runs in a short-lived ThreadSensitiveContext
+        # executor thread, so persistent connections don't reuse across HTTP requests
+        # and can exhaust low Postgres connection caps on free tiers.
+        conn_max_age=config('DB_CONN_MAX_AGE', cast=int, default=0),
+        conn_health_checks=True,
     )
 }
+
+if DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
+    sqlite_options = dict(DATABASES['default'].get('OPTIONS') or {})
+    sqlite_options.setdefault('timeout', 20)
+    sqlite_options.setdefault('transaction_mode', 'IMMEDIATE')
+    DATABASES['default']['OPTIONS'] = sqlite_options
 
 REDIS_URL = config('REDIS_URL', default='')
 
@@ -138,7 +158,15 @@ if REDIS_URL:
         'default': {
             'BACKEND': 'django.core.cache.backends.redis.RedisCache',
             'LOCATION': REDIS_URL,
-        }
+            'KEY_PREFIX': 'resoniq-cache',
+            'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2},
+        },
+        'throttle': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'KEY_PREFIX': 'resoniq-throttle',
+            'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2},
+        },
     }
 else:
     CHANNEL_LAYERS = {
@@ -146,12 +174,28 @@ else:
             'BACKEND': 'channels.layers.InMemoryChannelLayer'
         }
     }
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'resoniq-default',
+            'OPTIONS': {'MAX_ENTRIES': 2000, 'CULL_FREQUENCY': 4},
+        },
+        # Isolate throttle counters so /music/suggest traffic cannot evict them.
+        'throttle': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'resoniq-throttle',
+            'OPTIONS': {'MAX_ENTRIES': 5000, 'CULL_FREQUENCY': 4},
+        },
+    }
 
 REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'search': config('SEARCH_RATE_LIMIT', default='30/min'),
         'browse': config('BROWSE_RATE_LIMIT', default='60/min'),
         'suggest': config('SUGGEST_RATE_LIMIT', default='120/min'),
+        'room_create': config('ROOM_CREATE_RATE_LIMIT', default='10/min'),
+        'room_mutate': config('ROOM_MUTATE_RATE_LIMIT', default='30/min'),
+        'room_lookup': config('ROOM_LOOKUP_RATE_LIMIT', default='60/min'),
     },
     # Trust only the X-Forwarded-For entry added by our own proxy (Render),
     # otherwise clients can spoof it to dodge the rate limit.

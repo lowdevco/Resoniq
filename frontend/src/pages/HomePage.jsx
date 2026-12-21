@@ -9,14 +9,17 @@ import useBasePath from "../components/Hook/useBasePath";
 import { usePlayer } from "../components/player/PlayerContext";
 import { useLibrary } from "../lib/library";
 import { useServer } from "../components/Hook/useServerWake";
+import { useRoomStatus } from "../components/Hook/UseRoom";
 import ServerWake from "../components/ServerWake";
 
 function RecentStrip() {
   const { recent } = useLibrary();
   const player = usePlayer();
+  const roomStatus = useRoomStatus();
   const base = useBasePath();
   if (recent.length === 0) return null;
   const tracks = recent.slice(0, 8);
+  const locked = !player.canControl || (player.inRoom && !roomStatus.authenticated);
   return (
     <section aria-labelledby="recent-heading" className="mb-10">
       <div className="flex items-baseline justify-between mb-4">
@@ -31,7 +34,7 @@ function RecentStrip() {
             <button
               type="button"
               onClick={() => player.play(track, tracks)}
-              disabled={!player.canControl}
+              disabled={locked}
               className="w-full flex items-center gap-3 bg-white/[0.04] enabled:hover:bg-white/[0.08] rounded-lg overflow-hidden text-left transition"
               aria-label={`Play ${track.title} by ${track.artist}`}
             >
@@ -53,7 +56,7 @@ function HomePage() {
   const query = (params.get("q") || "").trim();
   const server = useServer();
   const ready = server.status === "ready";
-  const { tracks, loading, error } = useTrackSearch(query, ready);
+  const { tracks, loading, error, retry } = useTrackSearch(query, ready);
   const recs = useRecommendations(ready && !query);
   const showRecs = !query && recs.hasTaste && (recs.loading || recs.tracks.length > 0);
   const base = useBasePath();
@@ -88,6 +91,7 @@ function HomePage() {
         tracks={tracks}
         loading={loading}
         error={error}
+        onRetry={retry}
         headingLevel={showRecs ? 2 : 1}
         headingId={showRecs ? "trending-heading" : "page-title"}
         showGuestNotice={!showRecs}

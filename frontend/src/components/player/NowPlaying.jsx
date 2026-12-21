@@ -7,10 +7,19 @@ import { usePlayer } from "./PlayerContext";
 import useApi from "../Hook/useApi";
 
 function Lyrics({ videoId }) {
-  const { data, error, loading, status } = useApi(`/music/lyrics/${encodeURIComponent(videoId)}`);
+  const { data, error, loading, status, retry } = useApi(`/music/lyrics/${encodeURIComponent(videoId)}`);
   if (loading) return <p className="text-[#a7a7a7] text-sm" role="status">Loading lyrics…</p>;
   if (status === 404) return <p className="text-[#a7a7a7] text-sm">No lyrics available for this song.</p>;
-  if (error) return <p className="text-red-400 text-sm" role="alert">{error}</p>;
+  if (error) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-red-400 text-sm" role="alert">{error}</p>
+        <button type="button" onClick={retry} className="text-xs font-bold text-white underline hover:text-brand-text">
+          Try again
+        </button>
+      </div>
+    );
+  }
   return (
     <div>
       <p className="whitespace-pre-line text-lg sm:text-xl leading-relaxed text-white font-semibold">{data.lyrics}</p>
@@ -27,7 +36,7 @@ function NowPlaying() {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented) close();
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector('dialog[open], [role="dialog"]')) close();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -38,7 +47,7 @@ function NowPlaying() {
   return (
     <section
       aria-labelledby="now-playing-title"
-      className="absolute inset-0 flex flex-col lg:flex-row items-center [justify-content:safe_center] gap-6 lg:gap-12 px-6 pt-4 lg:pt-16 pb-28 lg:pb-12 overflow-y-auto animate-fade-in"
+      className="absolute inset-0 flex flex-col lg:flex-row items-center [justify-content:safe_center] gap-6 lg:gap-12 px-6 pt-4 lg:pt-16 pb-[calc(7rem+var(--safe-bottom))] lg:pb-12 overflow-y-auto animate-fade-in"
     >
       <button
         onClick={close}
@@ -49,7 +58,7 @@ function NowPlaying() {
         <FaChevronDown className="text-xl" aria-hidden />
       </button>
 
-      <div className="flex flex-col items-center gap-5 shrink-0">
+      <div className="flex flex-col items-center gap-5 shrink-0 max-w-full">
         <span className="text-[11px] sm:text-xs text-brand-text uppercase tracking-widest font-bold" aria-hidden>
           Now Playing
         </span>
@@ -97,7 +106,7 @@ function NowPlaying() {
           role="region"
           aria-label={`Lyrics for ${track.title}`}
           tabIndex={0}
-          className="w-full max-w-xl max-h-[45dvh] lg:max-h-[60dvh] overflow-y-auto shrink-0 bg-black/30 border border-white/[0.06] rounded-2xl p-6"
+          className="w-full lg:flex-1 lg:w-auto min-w-0 max-w-xl max-h-[45dvh] lg:max-h-[60dvh] overflow-y-auto bg-black/30 border border-white/[0.06] rounded-2xl p-6"
         >
           <Lyrics key={track.videoId} videoId={track.videoId} />
         </div>

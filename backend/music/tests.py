@@ -1,8 +1,10 @@
 from unittest.mock import patch
 
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import TestCase
 from rest_framework.throttling import ScopedRateThrottle
+
+from . import views as music_views
 
 SONG = {
     'videoId': 'abc',
@@ -16,6 +18,7 @@ SONG = {
 class SearchSongTests(TestCase):
     def setUp(self):
         cache.clear()
+        caches['throttle'].clear()
 
     def test_errors_do_not_leak_exception_text(self):
         error = RuntimeError('secret internal detail')
@@ -44,6 +47,39 @@ class SearchSongTests(TestCase):
                      for i in range(3)]
         self.assertEqual(codes, [200, 200, 429])
 
+    def test_throttle_survives_default_cache_clear(self):
+        with patch.dict(ScopedRateThrottle.THROTTLE_RATES, {'search': '1/min'}), \
+                patch('music.views.ytmusic.search', return_value=[SONG]):
+            self.assertEqual(self.client.get('/music/search', {'q': 'first'}).status_code, 200)
+            cache.clear()  # simulates default cache eviction under /music/suggest load
+            self.assertEqual(self.client.get('/music/search', {'q': 'second'}).status_code, 429)
+
+    def test_search_collapses_whitespace_and_handles_null_dimensions(self):
+        bad_thumb = {**SONG, 'videoId': 'nullw',
+                     'thumbnails': [{'url': 'http://img', 'width': None, 'height': None}]}
+        with patch('music.views.ytmusic.search', return_value=[bad_thumb, SONG]) as search:
+            first = self.client.get('/music/search', {'q': 'foo   bar'}).json()
+            second = self.client.get('/music/search', {'q': 'foo bar'}).json()
+        self.assertEqual([s['videoId'] for s in first], ['nullw', 'abc'])
+        self.assertEqual(first, second)
+        search.assert_called_once()
+
+    def test_empty_search_and_radio_use_short_ttl(self):
+        with patch('music.views.ytmusic.search', return_value=[]), \
+                patch('music.views.cache_set') as cset:
+            self.assertEqual(self.client.get('/music/search', {'q': 'nothing'}).json(), [])
+        self.assertEqual(cset.call_args.args[2], music_views.EMPTY_CACHE_SECONDS)
+
+        with patch('music.views.ytmusic.get_watch_playlist', return_value={'tracks': []}), \
+                patch('music.views.cache_set') as cset:
+            self.assertEqual(self.client.get('/music/radio/seed1').json(), [])
+        self.assertEqual(cset.call_args.args[2], music_views.EMPTY_CACHE_SECONDS)
+
+    def test_upstream_busy_returns_503(self):
+        with patch('music.views.ytmusic.search', side_effect=music_views.UpstreamBusyError), \
+                self.assertLogs('music.views', level='WARNING'):
+            self.assertEqual(self.client.get('/music/search', {'q': 'busy'}).status_code, 503)
+
 
 ARTIST = {
     'name': 'Brandy',
@@ -65,6 +101,7 @@ ALBUM = {
 class BrowseTests(TestCase):
     def setUp(self):
         cache.clear()
+        caches['throttle'].clear()
 
     def test_search_links_artist_and_album(self):
         song = {**SONG, 'artists': [{'name': 'Artist', 'id': 'UCart'}],
@@ -94,7 +131,15 @@ class BrowseTests(TestCase):
 
     def test_bad_ids_are_rejected(self):
         self.assertEqual(self.client.get('/music/artist/bad%20id').status_code, 400)
+        self.assertEqual(self.client.get('/music/artist/abc%0A').status_code, 400)
         self.assertEqual(self.client.get('/music/album/' + 'x' * 65).status_code, 400)
+
+    def test_artist_handles_null_results_lists(self):
+        payload = {'name': 'X', 'songs': {'results': None}, 'albums': {'results': None}}
+        with patch('music.views.ytmusic.get_artist', return_value=payload):
+            data = self.client.get('/music/artist/UCnull').json()
+        self.assertEqual(data['songs'], [])
+        self.assertEqual(data['albums'], [])
 
     def test_lyrics_found_and_missing(self):
         with patch('music.views.ytmusic.get_watch_playlist', return_value={'lyrics': 'MPLY'}), \
@@ -115,6 +160,7 @@ class BrowseTests(TestCase):
 class SuggestTests(TestCase):
     def setUp(self):
         cache.clear()
+        caches['throttle'].clear()
 
     def test_suggestions_are_normalised_and_cached(self):
         with patch('music.views.ytmusic.get_search_suggestions',
@@ -135,6 +181,7 @@ class SuggestTests(TestCase):
 class RadioTests(TestCase):
     def setUp(self):
         cache.clear()
+        caches['throttle'].clear()
 
     def test_radio_drops_the_seed_and_reads_watch_fields(self):
         watch = {'tracks': [

@@ -4,6 +4,7 @@ import TrackImage from "./TrackImage";
 import TrackMenu from "./TrackMenu";
 import { ArtistLink } from "./TrackLinks";
 import { usePlayer } from "./PlayerContext";
+import { useRoomStatus } from "../Hook/UseRoom";
 
 const GRID = "grid max-[450px]:grid-cols-1 max-[450px]:gap-1 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-6";
 
@@ -90,9 +91,12 @@ function TrackCard({ track, list, guest }) {
   );
 }
 
-function TrackGrid({ title, tracks, loading, error, banner, headingLevel = 2, headingId = "track-grid-heading", showGuestNotice = true, loadingCount }) {
+function TrackGrid({ title, tracks, loading, error, onRetry, banner, headingLevel = 2, headingId = "track-grid-heading", showGuestNotice = true, loadingCount }) {
   const player = usePlayer();
+  const roomStatus = useRoomStatus();
   const guest = player.inRoom && !player.canControl;
+  const unauthedOpen = player.inRoom && player.canControl && !roomStatus.authenticated;
+  const locked = guest || unauthedOpen;
   const Heading = `h${headingLevel}`;
 
   return (
@@ -108,6 +112,13 @@ function TrackGrid({ title, tracks, loading, error, banner, headingLevel = 2, he
         </div>
       )}
 
+      {unauthedOpen && showGuestNotice && (
+        <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl px-4 py-3 flex items-center gap-3 mb-6 w-max max-w-full">
+          <FaMusic className="text-amber-400 text-sm shrink-0" aria-hidden />
+          <p className="text-amber-200 text-sm font-medium">Open Party — enable cookies or site storage to change songs and queue</p>
+        </div>
+      )}
+
       {banner}
 
       {loading ? (
@@ -116,11 +127,22 @@ function TrackGrid({ title, tracks, loading, error, banner, headingLevel = 2, he
           <LoadingGrid count={loadingCount} />
         </>
       ) : error ? (
-        <p role="alert" className="text-red-400 text-sm py-8">{error}</p>
+        <div className="py-8 flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-red-400 text-sm">{error}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="text-xs font-bold bg-white/10 hover:bg-white/20 text-white rounded-full px-4 py-1.5 transition"
+            >
+              Try again
+            </button>
+          )}
+        </div>
       ) : tracks.length > 0 ? (
         <ul className={GRID}>
           {tracks.map((track) => (
-            <TrackCard key={track.videoId} track={track} list={tracks} guest={guest} />
+            <TrackCard key={track.videoId} track={track} list={tracks} guest={locked} />
           ))}
         </ul>
       ) : (
